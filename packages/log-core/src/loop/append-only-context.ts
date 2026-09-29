@@ -28,8 +28,8 @@
  */
 
 import type { AgentMessage, Message } from "../types/messages.ts";
-import { StablePrefix } from "./stable-prefix.ts";
 import { AppendOnlyLog } from "./append-only-log.ts";
+import { StablePrefix } from "./stable-prefix.ts";
 
 // ── Message version tracking ─────────────────────────────────────────────────
 
@@ -43,10 +43,10 @@ import { AppendOnlyLog } from "./append-only-log.ts";
 function messageVersion(msg: AgentMessage): number {
 	const candidate = msg as unknown as Record<string, unknown>;
 	return (
-		(typeof candidate.estimateVersion === "number"
+		typeof candidate.estimateVersion === "number"
 			? candidate.estimateVersion
-			: 1) as number
-	);
+			: 1
+	) as number;
 }
 
 // ── AppendOnlyContextManager ─────────────────────────────────────────────────
@@ -234,7 +234,8 @@ export class AppendOnlyContextManager {
 		const m = msg as unknown as Record<string, unknown>;
 		const version = messageVersion(msg);
 		const cached = this.#digestMemo.get(m);
-		if (cached !== undefined && cached.version === version) return cached.digest;
+		if (cached !== undefined && cached.version === version)
+			return cached.digest;
 
 		const payload = JSON.stringify({
 			r: m.role ?? null,

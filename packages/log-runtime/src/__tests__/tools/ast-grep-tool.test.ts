@@ -1,4 +1,4 @@
-import { test } from "vitest";
+import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

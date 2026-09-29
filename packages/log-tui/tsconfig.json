@@ -15,13 +15,11 @@
 		"allowImportingTsExtensions": true,
 		"noEmit": true,
 		"paths": {
+			"@logician/log-snapcompact": ["../log-snapcompact/src/snapcompact.ts"],
+			"@logician/log-natives": ["../log-natives/index.d.ts"],
 			"@logician/log-core": ["../log-core/src/index.ts"],
-			"@logician/log-core/events": [
-				"../log-core/src/types/events.ts"
-			],
-			"@logician/log-core/protocol": [
-				"../log-core/src/types/protocol.ts"
-			]
+			"@logician/log-core/events": ["../log-core/src/types/events.ts"],
+			"@logician/log-core/protocol": ["../log-core/src/types/protocol.ts"]
 		},
 		"types": ["node", "bun-types"]
 	},

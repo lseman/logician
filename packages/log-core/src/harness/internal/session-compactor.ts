@@ -1,12 +1,13 @@
 import type {
 	CompactionMode,
 	CompactionSettings,
-} from "../../compaction/engine.ts";
-import { toMessages } from "../../compaction/engine.ts";
+} from "@logician/log-compaction/engine";
+import { toMessages } from "@logician/log-compaction/engine";
 import {
 	runCompaction,
 	shouldAutoCompact,
-} from "../../compaction/orchestration.ts";
+} from "@logician/log-compaction/orchestration";
+import type { LLMBackend as _LLMBackend } from "@logician/log-compaction/types";
 import type { ExtensionRunner } from "../../extensions/runner.ts";
 import { KEEP_RECENT_WINDOW_SHARE } from "../../hooks/builtin/builtin-hooks.ts";
 import type { LLMBackend } from "../../provider/backend.ts";
@@ -195,7 +196,7 @@ export class SessionCompactor {
 						}
 					: undefined;
 			const result = await runCompaction(
-				this.dependencies.backend(),
+				this.dependencies.backend() as unknown as _LLMBackend,
 				messages,
 				before,
 				{

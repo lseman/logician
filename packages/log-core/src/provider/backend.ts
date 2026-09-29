@@ -5,7 +5,7 @@ import { writeBashDebugEvent } from "../tools/bash-debugger.ts";
 // OpenAI-compatible HTTP client for streaming LLM responses.
 // Mirrors Python LlamaCppClient/VLLMClient but simplified for TS.
 
-import type { RemoteCompactionResult } from "../compaction/engine.ts";
+import type { RemoteCompactionResult } from "@logician/log-compaction/engine";
 import type { ThinkingFormat, ThinkingLevel } from "../types/config.ts";
 import type { ToolCall } from "../types/messages.ts";
 import {
@@ -359,6 +359,8 @@ export interface GenerateOptions {
 	metadata?: Record<string, unknown> | undefined;
 }
 
+/** LLMBackend — OpenAI-compatible HTTP client for streaming LLM responses. */
+/** LLMBackend — OpenAI-compatible HTTP client for streaming LLM responses. */
 export interface LLMBackend {
 	generate(
 		messages: Record<string, unknown>[],

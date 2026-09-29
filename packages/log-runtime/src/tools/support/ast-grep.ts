@@ -92,7 +92,7 @@ const EXT_TO_LANG: Record<string, string> = {
 };
 
 /** Detect the ast-grep language for a file path, for an explicit `language` override. */
-function detectLanguage(filePath: string): string | undefined {
+export function detectLanguage(filePath: string): string {
 	const ext = path.extname(filePath).slice(1).toLowerCase();
 	return EXT_TO_LANG[ext];
 }

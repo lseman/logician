@@ -4,10 +4,9 @@
  * Re-exports core types from @logician/wire for backwards compatibility.
  */
 
-import type { RunOutcomeStatus } from "./execution-policy.ts";
-
 // Import core types from wire package
 import type { StopReason, ToolCall, ToolResult } from "@logician/wire";
+import type { RunOutcomeStatus } from "./execution-policy.ts";
 
 // Re-export for backwards compatibility (same names as wire)
 export type { StopReason, ToolCall, ToolResult } from "@logician/wire";
@@ -60,8 +59,7 @@ export type CompactableMessage = {
 
 // ── Custom message types ──────────────────────────────────────────────────
 
-/** Key under `CompactionSummaryMessage.snapcompact` holding the frame archive.
- * Also re-exported from @logician/log-snapcompact for external consumers. */
+/** Key under `CompactionSummaryMessage.snapcompact` holding the frame archive. */
 export const SNAPCOMPACT_PRESERVE_KEY = "snapcompact";
 
 /** Compaction summary text — emitted after context compaction. Field is named
@@ -165,10 +163,6 @@ export function isBashExecution(
 export function isCustomMessage(msg: AgentMessage): msg is CustomMessage {
 	return msg.role === "custom";
 }
-
-
-
-
 
 type ToolExecutionMode = "sequential" | "parallel";
 

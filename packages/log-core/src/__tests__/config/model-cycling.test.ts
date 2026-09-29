@@ -17,7 +17,7 @@ class FakeBackend implements LLMBackend {
 		stopReason: "stop" as const,
 	});
 	async remote(): Promise<
-		import("../../compaction/engine.ts").RemoteCompactionResult
+		import("@logician/log-compaction/engine").RemoteCompactionResult
 	> {
 		return { summary: "remote", preserveData: {} };
 	}

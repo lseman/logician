@@ -226,27 +226,56 @@ export type SessionEntry =
 export type AgentEvent =
 	// Session lifecycle
 	| { type: "agent_start" }
-	| { type: "agent_end"; status: "completed" | "failed" | "cancelled"; summary?: string }
+	| {
+			type: "agent_end";
+			status: "completed" | "failed" | "cancelled";
+			summary?: string;
+	  }
 	// Turn lifecycle
 	| { type: "turn_start"; turnId: string }
 	| { type: "turn_end"; turnId: string; stopReason?: StopReason }
 	// Message lifecycle (streaming)
-	| { type: "message_start"; turnId: string; role: "user" | "assistant" | "tool" | "system" }
+	| {
+			type: "message_start";
+			turnId: string;
+			role: "user" | "assistant" | "tool" | "system";
+	  }
 	| { type: "text_start"; turnId: string }
 	| { type: "text_delta"; turnId: string; delta: string }
 	| { type: "text_end"; turnId: string }
 	| { type: "message_update"; turnId: string; message: WireMessage }
 	| { type: "message_end"; turnId: string; message?: WireMessage }
 	// Tool execution lifecycle
-	| { type: "tool_execution_start"; toolCallId: string; toolName: string; args: unknown }
-	| { type: "tool_execution_update"; toolCallId: string; toolName: string; partialResult: unknown }
-	| { type: "tool_execution_end"; toolCallId: string; toolName: string; result: unknown; isError?: boolean }
+	| {
+			type: "tool_execution_start";
+			toolCallId: string;
+			toolName: string;
+			args: unknown;
+	  }
+	| {
+			type: "tool_execution_update";
+			toolCallId: string;
+			toolName: string;
+			partialResult: unknown;
+	  }
+	| {
+			type: "tool_execution_end";
+			toolCallId: string;
+			toolName: string;
+			result: unknown;
+			isError?: boolean;
+	  }
 	// Thinking/reasoning
 	| { type: "thinking_start"; turnId?: string }
 	| { type: "thinking_delta"; turnId?: string; delta: string }
 	| { type: "thinking_end"; turnId?: string }
 	// System events
-	| { type: "notice"; level: "info" | "warning" | "error"; message: string; source?: string }
+	| {
+			type: "notice";
+			level: "info" | "warning" | "error";
+			message: string;
+			source?: string;
+	  }
 	| { type: "phase"; phase: "thinking" | "tool" | "idle" }
 	| { type: "model_select"; model: string; index: number }
 	// Budget
@@ -254,10 +283,26 @@ export type AgentEvent =
 	| { type: "error"; message: string; error?: unknown }
 	// Compaction
 	| { type: "auto_compaction_start"; reason: string; action: string }
-	| { type: "auto_compaction_end"; aborted: boolean; willRetry: boolean; errorMessage?: string }
+	| {
+			type: "auto_compaction_end";
+			aborted: boolean;
+			willRetry: boolean;
+			errorMessage?: string;
+	  }
 	// Retry
-	| { type: "auto_retry_start"; attempt: number; maxAttempts: number; delayMs: number; errorMessage: string }
-	| { type: "auto_retry_end"; success: boolean; attempt: number; finalError?: string }
+	| {
+			type: "auto_retry_start";
+			attempt: number;
+			maxAttempts: number;
+			delayMs: number;
+			errorMessage: string;
+	  }
+	| {
+			type: "auto_retry_end";
+			success: boolean;
+			attempt: number;
+			finalError?: string;
+	  }
 	// Thinking level
 	| { type: "thinking_level_changed"; thinkingLevel?: string }
 	| { type: "thinking_level_clamped"; level: string; reason: string };
@@ -349,14 +394,21 @@ export interface SubagentLifecyclePayload {
 // ── Frames (wire protocol communication) ────────────────────────────────────
 
 /** UI select item for collaboration. */
-export type CollabUiSelectItem = string | { label: string; description?: string };
+export type CollabUiSelectItem =
+	| string
+	| { label: string; description?: string };
 
 /** Response value from a collab UI request. */
 export type CollabUiResponseValue = string | undefined;
 
 /** Draft of a collab UI request before reqId is assigned. */
 export type CollabUiRequestDraft =
-	| { t: "select"; options: CollabUiSelectItem[]; title: string; placeholder: string }
+	| {
+			t: "select";
+			options: CollabUiSelectItem[];
+			title: string;
+			placeholder: string;
+	  }
 	| { t: "text"; title: string; placeholder: string; multiline?: boolean }
 	| { t: "confirm"; title: string; message: string };
 
@@ -372,7 +424,12 @@ export type GuestFrame =
 	| { t: "prompt"; text: string; images?: ImageContent[] }
 	| { t: "ui-response"; reqId: number; value?: CollabUiResponseValue }
 	| { t: "abort" }
-	| { t: "agent-cmd"; cmd: "chat" | "kill" | "revive"; agentId: string; text?: string }
+	| {
+			t: "agent-cmd";
+			cmd: "chat" | "kill" | "revive";
+			agentId: string;
+			text?: string;
+	  }
 	| { t: "fetch-transcript"; reqId: number; agentId: string; fromByte: number };
 
 /** Host → guest frames. */
@@ -386,7 +443,13 @@ export type HostFrame =
 	| { t: "agents"; agents: AgentSnapshot[] }
 	| { t: "ui-request"; request: CollabUiRequest }
 	| { t: "ui-request-end"; reqId: number }
-	| { t: "transcript"; reqId: number; text: string; newSize: number; error?: string }
+	| {
+			t: "transcript";
+			reqId: number;
+			text: string;
+			newSize: number;
+			error?: string;
+	  }
 	| { t: "bye"; reason: string }
 	| { t: "error"; message: string };
 
@@ -429,7 +492,10 @@ export interface ParsedCollabLink {
 // ── Relay control messages ──────────────────────────────────────────────────
 
 /** Relay → host control message. */
-export type RelayControlToHost = { t: "peer-joined" | "peer-left"; peer: number };
+export type RelayControlToHost = {
+	t: "peer-joined" | "peer-left";
+	peer: number;
+};
 
 /** Relay → guest control message. */
 export type RelayControlToGuest = { t: "room-closed" };

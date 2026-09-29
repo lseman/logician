@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { PRESERVE_KEY } from "@logician/log-snapcompact";
 import { convertToChatFormat, convertToLlm } from "../../provider/messages.ts";
 import type { AgentMessage } from "../../types/messages.ts";
+import { SNAPCOMPACT_PRESERVE_KEY as PRESERVE_KEY } from "../../types/messages.ts";
 
 test("convertToLlm attaches snapcompact frames as images on the compaction summary message", () => {
 	const messages: AgentMessage[] = [

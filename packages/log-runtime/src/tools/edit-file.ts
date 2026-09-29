@@ -12,10 +12,7 @@ import type { MutationReceipt, Tool, ToolResult } from "@logician/log-core";
 import { generateEditDiffs } from "../shared/diff-utils.ts";
 import { defaultEditOperations } from "../shared/helpers.ts";
 import { getNativeEditStore, loadNative } from "../shared/native-addon.ts";
-import {
-	ensureInsideCwd,
-	resolveReadPath,
-} from "../shared/path-utils.ts";
+import { ensureInsideCwd, resolveReadPath } from "../shared/path-utils.ts";
 import {
 	hasBeenRead,
 	isStaleSinceRead,

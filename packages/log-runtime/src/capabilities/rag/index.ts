@@ -4,27 +4,66 @@
 //   - rag_search(query, k?) — search indexed documents
 //   - rag_list() — list indexed document IDs
 //   - rag_delete(docId) — remove a document and its chunks
+//
+// NOTE: RAG imports (IngestionPipeline, TransformersEmbedder) are lazy-loaded
+// to defer usearch native module loading until a RAG tool is actually invoked.
 
 import type { Tool, ToolContext } from "@logician/log-core";
-import {
-	IngestionPipeline,
-	type SearchHit,
-	TransformersEmbedder,
-} from "@logician/log-rag";
-
-const embedder = new TransformersEmbedder();
-const pipelines = new Map<string, IngestionPipeline>();
+import type { SearchHit } from "@logician/log-rag";
 
 function requireCwd(ctx: ToolContext): string {
 	if (!ctx.cwd) throw new Error("cwd is required for RAG operations.");
 	return ctx.cwd;
 }
 
-export function getPipeline(cwd: string): IngestionPipeline {
-	let pipeline = pipelines.get(cwd);
+/** Lazily load the RAG module — defers usearch/native init until first call. */
+async function loadRag(): Promise<{
+	IngestionPipeline: typeof import("@logician/log-rag").IngestionPipeline;
+	TransformersEmbedder: typeof import("@logician/log-rag").TransformersEmbedder;
+}> {
+	const rag = await import("@logician/log-rag");
+	return {
+		IngestionPipeline: rag.IngestionPipeline,
+		TransformersEmbedder: rag.TransformersEmbedder,
+	};
+}
+
+let _ragModule:
+	| Promise<{
+			IngestionPipeline: typeof import("@logician/log-rag").IngestionPipeline;
+			TransformersEmbedder: typeof import("@logician/log-rag").TransformersEmbedder;
+	  }>
+	| undefined;
+
+function getRagModule() {
+	if (!_ragModule) _ragModule = loadRag();
+	return _ragModule;
+}
+
+let _embedder: import("@logician/log-rag").IEmbedder | undefined;
+
+async function getEmbedder(): Promise<import("@logician/log-rag").IEmbedder> {
+	if (!_embedder) {
+		const { TransformersEmbedder } = await getRagModule();
+		_embedder = new TransformersEmbedder();
+	}
+	return _embedder;
+}
+
+let _pipelineCache:
+	| Map<string, import("@logician/log-rag").IngestionPipeline>
+	| undefined;
+
+async function _getPipeline(
+	cwd: string,
+): Promise<import("@logician/log-rag").IngestionPipeline> {
+	let pipeline = _pipelineCache?.get(cwd);
 	if (!pipeline) {
+		const { IngestionPipeline } = await getRagModule();
+		const embedder = await getEmbedder();
 		pipeline = new IngestionPipeline(cwd, { embedder, dbName: "logician-rag" });
-		pipelines.set(cwd, pipeline);
+		if (!_pipelineCache) _pipelineCache = new Map();
+		_pipelineCache.set(cwd, pipeline);
 	}
 	return pipeline;
 }
@@ -60,7 +99,7 @@ export const rag_ingest: Tool = {
 		if (!filePath) return { content: "Error: path is required", isError: true };
 
 		try {
-			const pipeline = getPipeline(requireCwd(ctx));
+			const pipeline = await _getPipeline(requireCwd(ctx));
 			const doc = await pipeline.ingestFile(
 				filePath,
 				args.docId as string | undefined,
@@ -108,7 +147,7 @@ export const rag_search: Tool = {
 		if (!query) return { content: "Error: query is required", isError: true };
 
 		try {
-			const pipeline = getPipeline(requireCwd(ctx));
+			const pipeline = await _getPipeline(requireCwd(ctx));
 			const k = Number(args.k ?? 5);
 			const results = await pipeline.search(query, k);
 			const hits = results.map((h: SearchHit) => {
@@ -146,7 +185,7 @@ export const rag_list: Tool = {
 	parameters: { type: "object", properties: {} },
 	execute: async (_args, ctx) => {
 		try {
-			const pipeline = getPipeline(requireCwd(ctx));
+			const pipeline = await _getPipeline(requireCwd(ctx));
 			const documentIds = await pipeline.listDocuments();
 			const chunkCount = await pipeline.countChunks();
 			return { content: JSON.stringify({ documentIds, chunkCount }, null, 2) };
@@ -175,7 +214,7 @@ export const rag_delete: Tool = {
 		if (!docId) return { content: "Error: docId is required", isError: true };
 
 		try {
-			const pipeline = getPipeline(requireCwd(ctx));
+			const pipeline = await _getPipeline(requireCwd(ctx));
 			await pipeline.deleteDocument(docId);
 			return { content: JSON.stringify({ success: true, docId }, null, 2) };
 		} catch (e) {
@@ -186,3 +225,6 @@ export const rag_delete: Tool = {
 };
 
 export const rag_tools: Tool[] = [rag_ingest, rag_search, rag_list, rag_delete];
+
+// Re-export for rag protocol handler
+export { _getPipeline as getPipeline };

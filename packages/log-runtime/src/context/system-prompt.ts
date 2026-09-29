@@ -7,6 +7,7 @@ import { join } from "node:path";
 import type { Tool } from "@logician/log-core";
 import { loadContextFiles } from "./files/loader.ts";
 import { SYSTEM_PROMPT_TEMPLATE } from "./system-prompt-embed.ts";
+import { composer } from "./system-prompts/composer.ts";
 
 // ============================================================================
 // Options interface
@@ -29,6 +30,12 @@ export interface BuildSystemPromptOptions {
 	loadProjectContext?: boolean;
 	/** Pre-loaded skills. */
 	skills?: PromptSkill[];
+	/** Use modular prompt files instead of the monolithic template. */
+	useModules?: boolean;
+	/** Module IDs to exclude when useModules is true. */
+	excludeModules?: string[];
+	/** Module IDs to include (when specified, only these are used). */
+	includeModules?: string[];
 }
 
 export interface PromptSkill {
@@ -191,6 +198,9 @@ export function buildStaticSystemPromptPrefix(
 		agentDir = join(homedir(), ".logician"),
 		loadProjectContext = true,
 		skills: providedSkills,
+		useModules = false,
+		excludeModules,
+		includeModules,
 	} = options;
 
 	const loadedContext = loadContextFiles({
@@ -220,10 +230,21 @@ export function buildStaticSystemPromptPrefix(
 		.join("\n\n");
 	const webSection = webWorkflow.length > 0 ? webWorkflow.join("\n") : "";
 
-	// Load template and substitute placeholders
-	let prompt = SYSTEM_PROMPT_TEMPLATE;
-	prompt = prompt.replace("{mcpWorkflow}", mcpWorkflow.join("\n"));
-	prompt = prompt.replace("{webSection}", webSection);
+	// Build prompt: modular or monolithic
+	let prompt: string;
+	if (useModules) {
+		prompt = composer({
+			exclude: excludeModules,
+			include: includeModules,
+		}).assembleWithTemplate({
+			mcpWorkflow: mcpWorkflow.join("\n"),
+			webSection,
+		});
+	} else {
+		prompt = SYSTEM_PROMPT_TEMPLATE;
+		prompt = prompt.replace("{mcpWorkflow}", mcpWorkflow.join("\n"));
+		prompt = prompt.replace("{webSection}", webSection);
+	}
 
 	// Custom prompt overrides everything
 	const resolvedCustomPrompt =

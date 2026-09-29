@@ -3,11 +3,29 @@
 	"version": "0.1.0",
 	"description": "Local, deterministic context compaction via bitmap PNG frames",
 	"type": "module",
-	"main": "src/snapcompact.ts",
+	"main": "./src/snapcompact.ts",
+	"types": "./src/snapcompact.ts",
+	"files": [
+		"src",
+		"README.md"
+	],
 	"exports": {
-		".": "./src/snapcompact.ts"
+		".": {
+			"types": "./src/snapcompact.ts",
+			"import": "./src/snapcompact.ts"
+		},
+		"./native": {
+			"types": "./src/native.ts",
+			"import": "./src/native.ts"
+		},
+		"./*": {
+			"types": "./src/*.ts",
+			"import": "./src/*.ts"
+		},
+		"./*.js": "./src/*.ts"
 	},
 	"scripts": {
+		"check": "bun check",
 		"test": "bun test $(find src -name '*.test.ts' -type f -print)",
 		"typecheck": "tsc --noEmit"
 	},
@@ -18,5 +36,9 @@
 		"@types/node": "catalog:",
 		"bun-types": "catalog:",
 		"typescript": "catalog:"
+	},
+	"engines": {
+		"node": ">=22.19.0",
+		"bun": ">=1.3.14"
 	}
 }

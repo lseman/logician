@@ -6,13 +6,13 @@
 // the harness's single live instance.
 
 import { execFile } from "node:child_process";
+import { resetToRunCheckpoint } from "@logician/log-compaction";
 import {
 	COMPACTION_TARGET_FRACTION,
 	type CompactionSettings,
 	compactToFit,
 	estimateCompactionTokens,
-} from "../../compaction/engine.ts";
-import { resetToRunCheckpoint } from "../../compaction/run-checkpoint.ts";
+} from "@logician/log-compaction/engine";
 import {
 	type LoopDetector,
 	type RepeatedToolCallDetection,

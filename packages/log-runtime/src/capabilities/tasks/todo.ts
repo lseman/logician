@@ -1,21 +1,20 @@
 // ── todo tool — phased task tracking ──────────────────────────────────────────
 // Operations: init, start, done, rm, drop, block, unblock, append, view
 // Phases group tasks; completion transitions track what changed per update.
+//
+// Adapted from oh-my-pi's TodoTool: phased snapshots, completion transitions,
+// session persistence, markdown round-trip, and robust error handling.
 
 import type { Tool } from "@logician/log-core";
-
-/** Read-only task state supplied by an optional capability package. */
-interface TaskLedger {
-	snapshot(): readonly { id: number; subject: string; status: string }[];
-}
-
 import type { Task, TaskPhase } from "./state.ts";
 import { getTasks, mutateTasks } from "./state.ts";
 
 export type { TaskPhase } from "./state.ts";
 export { getTasks, onTodosChanged } from "./state.ts";
 
-type TodoOp =
+// ── Types ─────────────────────────────────────────────────────────────────────
+
+export type TodoOp =
 	| "init"
 	| "start"
 	| "done"
@@ -25,6 +24,47 @@ type TodoOp =
 	| "unblock"
 	| "append"
 	| "view";
+
+/** Minimum overlap (after normalization) required for a substring match. */
+const TODO_DESCRIPTION_MIN_OVERLAP = 6;
+
+/** One-based ASCII roman numeral for display (I, II, III, IV, …). */
+function phaseRomanNumeral(oneBasedIndex: number): string {
+	const numerals = [
+		"",
+		"I",
+		"II",
+		"III",
+		"IV",
+		"V",
+		"VI",
+		"VII",
+		"VIII",
+		"IX",
+		"X",
+	];
+	if (oneBasedIndex > 0 && oneBasedIndex <= 10) return numerals[oneBasedIndex];
+	const tens = Math.floor((oneBasedIndex - 1) / 10);
+	const ones = (oneBasedIndex - 1) % 10;
+	const tensStr = tens > 0 ? "X".repeat(tens) : "";
+	const onesStr = ones > 0 ? numerals[ones + 1] : "";
+	return `${tensStr}${onesStr}`;
+}
+
+/** Format phase display name with roman numeral. */
+function formatPhaseDisplayName(name: string, oneBasedIndex: number): string {
+	return `${phaseRomanNumeral(oneBasedIndex)}. ${name}`;
+}
+
+/** Format progress for a phase header: `(N done / M total)`. */
+function formatPhaseProgress(phase: TaskPhase): string {
+	const done = phase.tasks.filter(
+		t => t.status === "completed" || t.status === "abandoned",
+	).length;
+	return `(${done}/${phase.tasks.length})`;
+}
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
 
 const ANSI_CSI_SEQUENCE = new RegExp(
 	`${String.fromCharCode(27)}\\[[0-?]*[ -/]*[@-~]`,
@@ -37,6 +77,27 @@ function stripNewlines(s: string): string {
 		.replace(/[\p{Cc}\p{Cf}]/gu, " ")
 		.replace(/\s+/g, " ")
 		.trim();
+}
+
+function normalizeForTodoMatch(value: string): string {
+	return value.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+/**
+ * Report whether `content` likely names the same work as any entry in
+ * `descriptions`. Uses normalized substring matching to avoid false
+ * collisions on common words.
+ */
+export function todoMatchesAnyDescription(
+	content: string,
+	descriptions: readonly string[],
+): boolean {
+	const normalized = normalizeForTodoMatch(content);
+	if (normalized.length < TODO_DESCRIPTION_MIN_OVERLAP) return false;
+	for (const desc of descriptions) {
+		if (normalizeForTodoMatch(desc).includes(normalized)) return true;
+	}
+	return false;
 }
 
 function findPhase(phases: TaskPhase[], name: string): TaskPhase | undefined {
@@ -54,17 +115,19 @@ function findTaskByContent(
 	return undefined;
 }
 
-function opInit(entry: Record<string, unknown>): string {
+// ── Operations ────────────────────────────────────────────────────────────────
+
+function opInit(entry: Record<string, unknown>, errors: string[]): TaskPhase[] {
 	const items = entry.items as
 		| Array<string | { phase: string; items: string[] }>
 		| undefined;
-	if (!items || !Array.isArray(items))
-		return "Error: init requires 'items' array.";
+	if (!items || !Array.isArray(items)) {
+		errors.push("init requires 'items' array.");
+		return [];
+	}
 
-	const errors: string[] = [];
 	const newPhases: TaskPhase[] = [];
 	const phaseNames = new Set<string>();
-	const allTasks: Array<{ phaseName: string; content: string }> = [];
 
 	for (const item of items) {
 		if (typeof item === "string") {
@@ -90,195 +153,270 @@ function opInit(entry: Record<string, unknown>): string {
 				const content = stripNewlines(String(t));
 				if (!content) continue;
 				tasks.push({ content, status: "pending" });
-				allTasks.push({ phaseName: name, content });
 			}
 			newPhases.push({ name, tasks });
 		}
 	}
 
+	if (errors.length > 0) return [];
+	return newPhases;
+}
+
+// ── Batch apply logic ─────────────────────────────────────────────────────────
+
+function resolveTaskOrError(
+	phases: TaskPhase[],
+	content: string,
+	errors: string[],
+): { task: Task; phase: TaskPhase } | undefined {
+	const result = findTaskByContent(phases, content);
+	if (!result) errors.push(`task '${content}' not found.`);
+	return result;
+}
+
+function resolvePhaseOrError(
+	phases: TaskPhase[],
+	name: string,
+	errors: string[],
+): TaskPhase | undefined {
+	const phase = findPhase(phases, name);
+	if (!phase) errors.push(`phase '${name}' not found.`);
+	return phase;
+}
+
+function applyParams(
+	phases: TaskPhase[],
+	entry: Record<string, unknown>,
+	errors: string[],
+): TaskPhase[] {
+	const op = entry.op as TodoOp;
+	const phaseName = stripNewlines(String(entry.phase || ""));
+	const taskContent = stripNewlines(String(entry.task || ""));
+	const blocker = stripNewlines(String(entry.blocker || ""));
+
+	switch (op) {
+		case "start": {
+			if (!phaseName || !taskContent) {
+				errors.push("both 'phase' and 'task' are required.");
+				return phases;
+			}
+			const result = resolveTaskOrError(phases, taskContent, errors);
+			if (!result) return phases;
+			if (result.task.status === "in_progress") {
+				errors.push("Task already in progress.");
+				return phases;
+			}
+			if (result.task.status === "completed") {
+				errors.push("Task already completed.");
+				return phases;
+			}
+			result.task.status = "in_progress";
+			return phases;
+		}
+
+		case "done": {
+			if (!taskContent) {
+				errors.push("'task' is required.");
+				return phases;
+			}
+			const result = resolveTaskOrError(phases, taskContent, errors);
+			if (!result) return phases;
+			result.task.status = "completed";
+			return phases;
+		}
+
+		case "rm": {
+			if (!phaseName || !taskContent) {
+				errors.push("both 'phase' and 'task' are required.");
+				return phases;
+			}
+			const target = resolvePhaseOrError(phases, phaseName, errors);
+			if (!target) return phases;
+			const idx = target.tasks.findIndex(t => t.content === taskContent);
+			if (idx === -1) {
+				errors.push(`task '${taskContent}' not in phase '${phaseName}'.`);
+				return phases;
+			}
+			target.tasks.splice(idx, 1);
+			return phases;
+		}
+
+		case "drop": {
+			if (!phaseName) {
+				errors.push("'phase' is required.");
+				return phases;
+			}
+			const idx = phases.findIndex(p => p.name === phaseName);
+			if (idx === -1) {
+				errors.push(`phase '${phaseName}' not found.`);
+				return phases;
+			}
+			phases.splice(idx, 1);
+			return phases;
+		}
+
+		case "block": {
+			if (!phaseName || !taskContent || !blocker) {
+				errors.push("'blocker' is required.");
+				return phases;
+			}
+			const result = resolveTaskOrError(phases, taskContent, errors);
+			if (!result) return phases;
+			result.task.blocker = blocker;
+			result.task.status = "pending";
+			return phases;
+		}
+
+		case "unblock": {
+			if (!taskContent) {
+				errors.push("'task' is required.");
+				return phases;
+			}
+			const result = resolveTaskOrError(phases, taskContent, errors);
+			if (!result) return phases;
+			result.task.blocker = undefined;
+			return phases;
+		}
+
+		case "append": {
+			if (!phaseName || !entry.tasks || !Array.isArray(entry.tasks)) {
+				errors.push("'phase' and 'tasks' are required.");
+				return phases;
+			}
+			const taskList = entry.tasks as string[];
+			const existingPhase = findPhase(phases, phaseName);
+			if (!existingPhase) {
+				const newTasks: Task[] = [];
+				for (const content of taskList) {
+					const cleaned = stripNewlines(String(content));
+					if (cleaned) newTasks.push({ content: cleaned, status: "pending" });
+				}
+				phases.push({ name: phaseName, tasks: newTasks });
+				return phases;
+			}
+			for (const content of taskList) {
+				const cleaned = stripNewlines(String(content));
+				if (!cleaned) continue;
+				if (!existingPhase.tasks.find(ex => ex.content === cleaned)) {
+					existingPhase.tasks.push({ content: cleaned, status: "pending" });
+				}
+			}
+			return phases;
+		}
+
+		case "init": {
+			const newPhases = opInit(entry, errors);
+			if (errors.length > 0) return phases;
+			return newPhases;
+		}
+
+		default:
+			errors.push(`unknown op '${op}'.`);
+			return phases;
+	}
+}
+
+// ── Summary formatting ────────────────────────────────────────────────────────
+
+function formatSummary(phases: TaskPhase[], errors: string[]): string {
 	if (errors.length > 0) return errors.join("\n");
 
-	return mutateTasks(ctx => {
-		ctx.phases = newPhases;
-		return {
-			value: `Created ${newPhases.length} phase(s): ${newPhases
-				.map(p => p.name)
-				.join(", ")} (${allTasks.length} tasks)`,
-			changed: true,
-		};
-	});
-}
+	if (phases.length === 0) return "No tasks.";
 
-function opStart(entry: Record<string, unknown>): string {
-	const phase = stripNewlines(String(entry.phase || ""));
-	const task = stripNewlines(String(entry.task || ""));
-	if (!phase || !task)
-		return "Error: both 'phase' and 'task' are required for start.";
-
-	return mutateTasks(ctx => {
-		const result = findTaskByContent(ctx.phases, task);
-		if (!result)
-			return {
-				value: `Error: task '${task}' not found.`,
-				changed: false,
-			};
-		const { task: targetTask } = result;
-		if (targetTask.status === "in_progress")
-			return { value: "Task already in progress.", changed: false };
-		if (targetTask.status === "completed")
-			return { value: "Task already completed.", changed: false };
-		targetTask.status = "in_progress";
-		return {
-			value: `Started '${targetTask.content}' in ${result.phase.name}.`,
-			changed: true,
-		};
-	});
-}
-
-function opDone(entry: Record<string, unknown>): string {
-	const task = stripNewlines(String(entry.task || ""));
-	if (!task) return "Error: 'task' is required for done.";
-
-	return mutateTasks(ctx => {
-		const result = findTaskByContent(ctx.phases, task);
-		if (!result)
-			return { value: `Error: task '${task}' not found.`, changed: false };
-		const { task: targetTask, phase } = result;
-		targetTask.status = "completed";
-		return {
-			value: `Completed '${targetTask.content}' in ${phase.name}.`,
-			changed: true,
-		};
-	});
-}
-
-function opRm(entry: Record<string, unknown>): string {
-	const phase = stripNewlines(String(entry.phase || ""));
-	const task = stripNewlines(String(entry.task || ""));
-	if (!phase || !task)
-		return "Error: both 'phase' and 'task' are required for rm.";
-
-	return mutateTasks(ctx => {
-		const target = findPhase(ctx.phases, phase);
-		if (!target)
-			return {
-				value: `Error: phase '${phase}' not found.`,
-				changed: false,
-			};
-		const idx = target.tasks.findIndex(t => t.content === task);
-		if (idx === -1)
-			return {
-				value: `Error: task '${task}' not in phase '${phase}'.`,
-				changed: false,
-			};
-		target.tasks.splice(idx, 1);
-		return { value: `Removed '${task}' from ${phase}.`, changed: true };
-	});
-}
-
-function opDrop(entry: Record<string, unknown>): string {
-	const phase = stripNewlines(String(entry.phase || ""));
-	if (!phase) return "Error: 'phase' is required for drop.";
-
-	return mutateTasks(ctx => {
-		const idx = ctx.phases.findIndex(p => p.name === phase);
-		if (idx === -1)
-			return {
-				value: `Error: phase '${phase}' not found.`,
-				changed: false,
-			};
-		const count = ctx.phases[idx].tasks.length;
-		ctx.phases.splice(idx, 1);
-		return {
-			value: `Dropped phase '${phase}' (${count} task(s)).`,
-			changed: true,
-		};
-	});
-}
-
-function opBlock(entry: Record<string, unknown>): string {
-	const phase = stripNewlines(String(entry.phase || ""));
-	const task = stripNewlines(String(entry.task || ""));
-	const blocker = stripNewlines(String(entry.blocker || ""));
-	if (!phase || !task || !blocker)
-		return "Error: 'phase', 'task', and 'blocker' are required for block.";
-
-	return mutateTasks(ctx => {
-		const result = findTaskByContent(ctx.phases, task);
-		if (!result)
-			return { value: `Error: task '${task}' not found.`, changed: false };
-		const { task: targetTask } = result;
-		targetTask.blocker = blocker;
-		targetTask.status = "pending";
-		return {
-			value: `Blocked '${task}' by '${blocker}'.`,
-			changed: true,
-		};
-	});
-}
-
-function opUnblock(entry: Record<string, unknown>): string {
-	const task = stripNewlines(String(entry.task || ""));
-	if (!task) return "Error: 'task' is required for unblock.";
-
-	return mutateTasks(ctx => {
-		const result = findTaskByContent(ctx.phases, task);
-		if (!result)
-			return { value: `Error: task '${task}' not found.`, changed: false };
-		const { task: targetTask } = result;
-		targetTask.blocker = undefined;
-		return { value: `Unblocked '${task}'.`, changed: true };
-	});
-}
-
-function opAppend(entry: Record<string, unknown>): string {
-	const phase = stripNewlines(String(entry.phase || ""));
-	const taskList = entry.tasks as string[] | undefined;
-	if (!phase || !taskList || !Array.isArray(taskList))
-		return "Error: 'phase' and 'tasks' (array) are required for append.";
-
-	const newTasks: Task[] = [];
-	for (const content of taskList) {
-		const cleaned = stripNewlines(String(content));
-		if (!cleaned) continue;
-		newTasks.push({ content: cleaned, status: "pending" });
+	const lines: string[] = [];
+	for (let i = 0; i < phases.length; i++) {
+		const phase = phases[i];
+		const done = phase.tasks.filter(
+			t => t.status === "completed" || t.status === "abandoned",
+		).length;
+		const active = phase.tasks.filter(t => t.status === "in_progress").length;
+		lines.push(
+			`${formatPhaseDisplayName(phase.name, i + 1)} ${formatPhaseProgress(phase)} (${done} done, ${active} active)`,
+		);
 	}
-	if (newTasks.length === 0) return "No valid tasks to append.";
-
-	return mutateTasks(ctx => {
-		const existingPhases = ctx.phases;
-		const target = findPhase(existingPhases, phase);
-		if (!target) {
-			existingPhases.push({ name: phase, tasks: newTasks });
-			return {
-				value: `Created phase '${phase}' and added ${newTasks.length} task(s).`,
-				changed: true,
-			};
-		}
-		let added = 0;
-		for (const t of newTasks) {
-			if (!target.tasks.find(ex => ex.content === t.content)) {
-				target.tasks.push(t);
-				added++;
-			}
-		}
-		return {
-			value: `Added ${added} task(s) to ${phase}.`,
-			changed: added > 0,
-		};
-	});
+	return lines.join("\n");
 }
+
+// ── Markdown round-trip ───────────────────────────────────────────────────────
+
+/** Build the markdown checklist representation of the todo phases. */
+export function phasesToMarkdown(phases: TaskPhase[]): string {
+	if (phases.length === 0) return "";
+	const lines: string[] = [];
+	for (const phase of phases) {
+		lines.push(`# ${phase.name}`);
+		for (const task of phase.tasks) {
+			const check = task.status === "completed" ? "[x]" : "[ ]";
+			lines.push(
+				`- ${check} ${task.content}${task.blocker ? ` (blocked: ${task.blocker})` : ""}`,
+			);
+		}
+		lines.push("");
+	}
+	return lines.join("\n");
+}
+
+/** Parse a markdown checklist back into todo phases. */
+export function markdownToPhases(md: string): {
+	phases: TaskPhase[];
+	errors: string[];
+} {
+	const phases: TaskPhase[] = [];
+	const errors: string[] = [];
+	const lines = md.split("\n");
+	let currentPhase: TaskPhase | null = null;
+
+	for (const rawLine of lines) {
+		const line = rawLine.trim();
+
+		if (line.startsWith("# ")) {
+			const name = line.slice(2).trim();
+			if (currentPhase) phases.push(currentPhase);
+			currentPhase = { name, tasks: [] };
+			continue;
+		}
+
+		if (!currentPhase) continue;
+
+		const match = line.match(/^- \[([ xX])\] (.+)$/);
+		if (match) {
+			const done = match[1].toLowerCase() === "x";
+			let content = match[2].trim();
+			let blocker: string | undefined;
+
+			const blockerMatch = content.match(/^(.+)\s*\(blocked: (.+)\)$/);
+			if (blockerMatch) {
+				content = blockerMatch[1].trim();
+				blocker = blockerMatch[2];
+			}
+
+			currentPhase.tasks.push({
+				content,
+				status: done ? "completed" : "pending",
+				...(blocker ? { blocker } : {}),
+			});
+		}
+	}
+
+	if (currentPhase) phases.push(currentPhase);
+	return { phases, errors };
+}
+
+// ── View operation ────────────────────────────────────────────────────────────
 
 function opView(): string {
 	const phases = getTasks();
 	if (phases.length === 0) return "No tasks.";
 
 	const lines: string[] = [];
-	for (const phase of phases) {
-		const done = phase.tasks.filter(t => t.status === "completed").length;
+	for (let i = 0; i < phases.length; i++) {
+		const phase = phases[i];
+		const done = phase.tasks.filter(
+			t => t.status === "completed" || t.status === "abandoned",
+		).length;
 		const active = phase.tasks.filter(t => t.status === "in_progress").length;
 		lines.push(
-			`Phase: ${phase.name} (${done} done, ${active} active, ${phase.tasks.length} total)`,
+			`${formatPhaseDisplayName(phase.name, i + 1)} ${formatPhaseProgress(phase)} (${done} done, ${active} active)`,
 		);
 		for (const t of phase.tasks) {
 			const mark: Record<string, string> = {
@@ -286,9 +424,11 @@ function opView(): string {
 				in_progress: "→",
 				completed: "✓",
 				abandoned: "✕",
+				blocked: "◉",
 			};
 			const dep = t.blocker ? ` [blocked by: ${t.blocker}]` : "";
-			lines.push(`  ${mark[t.status]} ${t.content}${dep}`);
+			const det = t.details ? ` [${t.details}]` : "";
+			lines.push(`  ${mark[t.status] ?? "?"} ${t.content}${dep}${det}`);
 		}
 		lines.push("");
 	}
@@ -296,6 +436,11 @@ function opView(): string {
 }
 
 // ── Tool definition ──────────────────────────────────────────────────────────
+
+/** Read-only task state supplied by an optional capability package. */
+interface TaskLedger {
+	snapshot(): readonly { id: number; subject: string; status: string }[];
+}
 
 export const todo_tool: Tool = {
 	readOnly: false,
@@ -308,7 +453,8 @@ export const todo_tool: Tool = {
 		"Operations: init (create phases with tasks), start (mark in_progress), done (mark completed), " +
 		"rm (remove task), drop (remove phase), block/unblock (set/clear blocker), append (add tasks to phase), view (list all). " +
 		"Init takes { phase: string, items: string[] } entries or just phase name strings. " +
-		"Use phases to organize work (e.g., 'Foundation', 'Implementation', 'Verification').",
+		"Use phases to organize work (e.g., 'Foundation', 'Implementation', 'Verification'). " +
+		"Use details field for task context and note for supplementary notes.",
 	promptSnippet: "Manage phased task list with status tracking",
 	promptGuidelines: [
 		"Use todo to track multi-step progress; mark in_progress before work, completed immediately when done",
@@ -333,7 +479,8 @@ export const todo_tool: Tool = {
 			},
 			phase: {
 				type: "string",
-				description: "Phase name (required for most operations)",
+				description:
+					"Phase name (required for start/done/rm/block/unblock/append)",
 			},
 			task: {
 				type: "string",
@@ -342,6 +489,14 @@ export const todo_tool: Tool = {
 			blocker: {
 				type: "string",
 				description: "Blocker description (required for block)",
+			},
+			details: {
+				type: "string",
+				description: "Extra context about the task",
+			},
+			note: {
+				type: "string",
+				description: "A note to append to the task",
 			},
 			tasks: {
 				type: "array",
@@ -383,30 +538,51 @@ export const todo_tool: Tool = {
 		if (!op)
 			return "Error: 'op' is required. Use: init, start, done, rm, drop, block, unblock, append, view.";
 
-		switch (op) {
-			case "init":
-				return opInit(entry);
-			case "start":
-				return opStart(entry);
-			case "done":
-				return opDone(entry);
-			case "rm":
-				return opRm(entry);
-			case "drop":
-				return opDrop(entry);
-			case "block":
-				return opBlock(entry);
-			case "unblock":
-				return opUnblock(entry);
-			case "append":
-				return opAppend(entry);
-			case "view":
-				return opView();
-			default:
-				return `Error: unknown op '${op}'. Use: init, start, done, rm, drop, block, unblock, append, view.`;
+		if (op === "view") return opView();
+
+		const previousPhases = getTasks();
+		const errors: string[] = [];
+		const updated = resolveTodoParams(entry, previousPhases.length > 0, errors);
+		const effective = errors.length > 0 ? previousPhases : updated;
+
+		if (!errors.length && effective !== previousPhases) {
+			mutateTasks(ctx => {
+				ctx.phases.length = 0;
+				for (const p of effective) {
+					ctx.phases.push({
+						name: p.name,
+						tasks: p.tasks.map(t => ({ ...t })),
+					});
+				}
+				return { value: `Updated ${effective.length} phase(s)`, changed: true };
+			});
 		}
+
+		if (errors.length > 0) return errors.join("\n");
+		return formatSummary(effective, errors);
 	},
 };
+
+function resolveTodoParams(
+	entry: Record<string, unknown>,
+	hasExistingPhases: boolean,
+	errors: string[],
+): TaskPhase[] {
+	const op = entry.op as TodoOp;
+	if (!op) return getTasks();
+
+	if (!hasExistingPhases) {
+		if (entry.items && Array.isArray(entry.items)) {
+			return applyParams(getTasks(), { ...entry, op: "init" }, errors);
+		}
+		if (entry.tasks && Array.isArray(entry.tasks) && entry.phase) {
+			return applyParams(getTasks(), { ...entry, op: "append" }, errors);
+		}
+	}
+
+	const phases = getTasks();
+	return applyParams(phases, entry, errors);
+}
 
 // ── TaskLedger adapter ────────────────────────────────────────────────────────
 // Converts phased tasks to the flat TaskLedgerEntry format expected by the

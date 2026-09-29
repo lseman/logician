@@ -5,7 +5,7 @@
 // caller-supplied hooks (in that override order). Mirrors queue-ops.ts's
 // Deps pattern — the harness owns the mutable fields and supplies them here.
 
-import type { CompactionSettings } from "../../compaction/engine.ts";
+import type { CompactionSettings } from "@logician/log-compaction/engine";
 import { resolveModelContextWindow } from "../../config/models.ts";
 import type { ExtensionRunner } from "../../extensions/runner.ts";
 import type { RegisteredTool } from "../../extensions/types.ts";

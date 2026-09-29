@@ -1,7 +1,7 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
+import { microCompactCompactableMessages } from "@logician/log-compaction/engine";
 import type { Tool } from "@logician/log-core";
-import { microCompactCompactableMessages } from "../../compaction/engine.ts";
 import { ToolRegistry } from "../../tools/registry.ts";
 
 function makeTool(overrides: Partial<Tool> & { name: string }): Tool {

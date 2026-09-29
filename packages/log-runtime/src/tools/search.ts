@@ -13,11 +13,7 @@ import { extractInternalUrlScheme } from "../resources/parse.ts";
 import type { InternalUrlRouter } from "../resources/router.ts";
 import { loadNative } from "../shared/native-addon.ts";
 import { resolvePath } from "../shared/path-utils.ts";
-import {
-	formatSize,
-	truncateHead,
-	truncateLine,
-} from "../shared/truncate.ts";
+import { formatSize, truncateHead, truncateLine } from "../shared/truncate.ts";
 import { ensureTool } from "./external-tools.ts";
 
 const grepSchema = {

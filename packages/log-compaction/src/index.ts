@@ -10,26 +10,21 @@ export type {
 	CompactionSettings,
 	CompactionSummarizer,
 	CompactToFitResult,
-} from "./types";
+} from "./engine.ts";
 export {
 	compactToFit,
 	microCompactCompactableMessages,
 	pruneHistoricalToolOutputs,
 	shakeCompaction,
-} from "./engine";
-export type {
-	CompactionOutcome,
-} from "./orchestration";
+} from "./engine.ts";
+export type { CompactionOutcome } from "./orchestration.ts";
 export {
 	runCompaction,
 	shouldAutoCompact,
-} from "./orchestration";
-export type {
-	CheckpointTask,
-} from "./run-checkpoint";
+} from "./orchestration.ts";
+export { resetToRunCheckpoint } from "./run-checkpoint.ts";
+export type { FrameConfig } from "./snapcompact.ts";
 export {
-	resetToRunCheckpoint,
-} from "./run-checkpoint";
-export {
-	serializeConversation,
-} from "./serialization";
+	compact as snapcompactCompact,
+	computeFrameTokenOverhead,
+} from "./snapcompact.ts";

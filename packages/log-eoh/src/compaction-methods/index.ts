@@ -44,8 +44,7 @@ export const COMPACTION_METHOD_CHOICES: Array<{
 	{
 		value: "shake",
 		label: "Shake",
-		description:
-			"Drop recoverable heavy content in place without an LLM call.",
+		description: "Drop recoverable heavy content in place without an LLM call.",
 	},
 ] as const;
 
@@ -112,17 +111,15 @@ export function getCompactionMethodDescription(
 	method: CompactionMethod,
 ): string {
 	return (
-		COMPACTION_METHOD_CHOICES.find(c => c.value === method)
-			?.description ?? ""
+		COMPACTION_METHOD_CHOICES.find(c => c.value === method)?.description ?? ""
 	);
 }
 
+export type { CompactionCapabilities, CompactionSettings } from "./resolver.ts";
 // Re-export resolver functions for convenience
 export {
-	resolveCompactionMethod,
-	isMethodAvailable,
 	getFallbackChain,
+	isMethodAvailable,
+	resolveCompactionMethod,
 	shouldUseServerCompaction,
 } from "./resolver.ts";
-
-export type { CompactionCapabilities, CompactionSettings } from "./resolver.ts";

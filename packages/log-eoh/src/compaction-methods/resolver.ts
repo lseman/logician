@@ -54,7 +54,7 @@ export function resolveCompactionMethod(
 	// Build the effective method order
 	const configuredOrder = settings.method
 		? [settings.method]
-		: settings.methodOrder ?? DEFAULT_COMPACTION_METHOD_ORDER;
+		: (settings.methodOrder ?? DEFAULT_COMPACTION_METHOD_ORDER);
 
 	// Filter out methods that aren't available
 	for (const method of configuredOrder) {
@@ -95,9 +95,11 @@ export function getFallbackChain(
 ): CompactionMethod[] {
 	const configuredOrder = settings.method
 		? [settings.method]
-		: settings.methodOrder ?? DEFAULT_COMPACTION_METHOD_ORDER;
+		: (settings.methodOrder ?? DEFAULT_COMPACTION_METHOD_ORDER);
 
-	return configuredOrder.filter(m => isCompactionMethod(m) && isMethodAvailable(m, capabilities));
+	return configuredOrder.filter(
+		m => isCompactionMethod(m) && isMethodAvailable(m, capabilities),
+	);
 }
 
 /** Check if server-native compaction should be used. */

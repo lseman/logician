@@ -1,15 +1,18 @@
 import { describe, expect, it } from "bun:test";
-import { StablePrefix } from "../stable-prefix.ts";
-import { AppendOnlyLog } from "../append-only-log.ts";
-import { AppendOnlyContextManager } from "../append-only-context.ts";
 import type { AgentMessage, Message } from "../../types/messages.ts";
+import { AppendOnlyContextManager } from "../append-only-context.ts";
+import { AppendOnlyLog } from "../append-only-log.ts";
+import { StablePrefix } from "../stable-prefix.ts";
 
 describe("StablePrefix", () => {
 	it("returns unchanged on fast path (same prompt + tools)", () => {
 		const sp = new StablePrefix();
 		const prompt = "You are a helpful assistant.";
 		const tools = [
-			{ type: "function", function: { name: "read", description: "Read file", parameters: {} } },
+			{
+				type: "function",
+				function: { name: "read", description: "Read file", parameters: {} },
+			},
 		];
 		expect(sp.build(prompt, tools)).toBe(true); // first build always changes
 		expect(sp.build(prompt, tools)).toBe(false); // fast path: same state
@@ -19,7 +22,10 @@ describe("StablePrefix", () => {
 	it("returns changed when prompt changes", () => {
 		const sp = new StablePrefix();
 		const tools = [
-			{ type: "function", function: { name: "read", description: "Read file", parameters: {} } },
+			{
+				type: "function",
+				function: { name: "read", description: "Read file", parameters: {} },
+			},
 		];
 		sp.build("Prompt A", tools);
 		expect(sp.build("Prompt B", tools)).toBe(true);
@@ -28,10 +34,16 @@ describe("StablePrefix", () => {
 	it("returns changed when a tool name changes", () => {
 		const sp = new StablePrefix();
 		const toolsA = [
-			{ type: "function", function: { name: "read", description: "Read file", parameters: {} } },
+			{
+				type: "function",
+				function: { name: "read", description: "Read file", parameters: {} },
+			},
 		];
 		const toolsB = [
-			{ type: "function", function: { name: "write", description: "Write file", parameters: {} } },
+			{
+				type: "function",
+				function: { name: "write", description: "Write file", parameters: {} },
+			},
 		];
 		sp.build("Prompt", toolsA);
 		expect(sp.build("Prompt", toolsB)).toBe(true);
@@ -40,7 +52,10 @@ describe("StablePrefix", () => {
 	it("returns false when fingerprint matches but key changed", () => {
 		const sp = new StablePrefix();
 		const tools = [
-			{ type: "function", function: { name: "read", description: "Read file", parameters: {} } },
+			{
+				type: "function",
+				function: { name: "read", description: "Read file", parameters: {} },
+			},
 		];
 		sp.build("Prompt", tools);
 		// Same prompt + tools → fast path skips fingerprinting
@@ -56,7 +71,10 @@ describe("StablePrefix", () => {
 		const sp = new StablePrefix();
 		const prompt = "You are a helpful assistant.";
 		const tools = [
-			{ type: "function", function: { name: "read", description: "Read file", parameters: {} } },
+			{
+				type: "function",
+				function: { name: "read", description: "Read file", parameters: {} },
+			},
 		];
 		sp.build(prompt, tools);
 		sp.invalidate();
@@ -121,7 +139,10 @@ describe("AppendOnlyContextManager", () => {
 		const mgr = new AppendOnlyContextManager();
 		const prompt = "You are helpful.";
 		const tools = [
-			{ type: "function", function: { name: "read", description: "Read file", parameters: {} } },
+			{
+				type: "function",
+				function: { name: "read", description: "Read file", parameters: {} },
+			},
 		] as Record<string, unknown>[];
 		const result = mgr.build(prompt, tools);
 		expect(result.changed).toBe(true);
@@ -133,12 +154,13 @@ describe("AppendOnlyContextManager", () => {
 		const mgr = new AppendOnlyContextManager();
 		const prompt = "You are helpful.";
 		const tools = [
-			{ type: "function", function: { name: "read", description: "Read file", parameters: {} } },
+			{
+				type: "function",
+				function: { name: "read", description: "Read file", parameters: {} },
+			},
 		] as Record<string, unknown>[];
 		mgr.build(prompt, tools);
-		const syncMsgs: AgentMessage[] = [
-			{ role: "user", content: "first turn" },
-		];
+		const syncMsgs: AgentMessage[] = [{ role: "user", content: "first turn" }];
 		mgr.syncMessages(syncMsgs);
 
 		const result2 = mgr.build(prompt, tools);
@@ -192,7 +214,7 @@ describe("AppendOnlyContextManager", () => {
 		mgr.syncMessages([msg1, msg2] as AgentMessage[]);
 		// Should detect the digest change and only keep msg1
 		expect(mgr.log.length).toBe(2);
-		expect(mgr.log.entries()[1].content).toBe("mutated");
+		expect([...mgr.log.entries()][1].content).toBe("mutated");
 	});
 
 	it("preserves object identity for KV cache stability", () => {
@@ -220,7 +242,12 @@ describe("AppendOnlyContextManager", () => {
 	it("invalidateForModelChange resets everything", () => {
 		const mgr = new AppendOnlyContextManager();
 		const prompt = "Old prompt";
-		const tools = [{ type: "function", function: { name: "read", description: "Read", parameters: {} } }];
+		const tools = [
+			{
+				type: "function",
+				function: { name: "read", description: "Read", parameters: {} },
+			},
+		];
 		mgr.build(prompt, tools);
 		mgr.syncMessages([{ role: "user", content: "hello" }] as AgentMessage[]);
 
@@ -230,7 +257,12 @@ describe("AppendOnlyContextManager", () => {
 
 		// Rebuild with new model
 		const newPrompt = "New prompt for new model";
-		const newTools = [{ type: "function", function: { name: "write", description: "Write", parameters: {} } }];
+		const newTools = [
+			{
+				type: "function",
+				function: { name: "write", description: "Write", parameters: {} },
+			},
+		];
 		const result = mgr.build(newPrompt, newTools);
 		expect(result.changed).toBe(true);
 		expect(result.systemPrompt).toBe(newPrompt);

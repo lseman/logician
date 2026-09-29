@@ -1,10 +1,10 @@
 import { describe, expect, it } from "bun:test";
 import type {
-	AssistantMessage,
 	AgentEvent,
-	WireMessage,
-	ToolCall,
+	AssistantMessage,
 	StopReason,
+	ToolCall,
+	WireMessage,
 } from "./index.ts";
 
 describe("wire types", () => {

@@ -1,4 +1,4 @@
-import type { Message } from "@logician/log-core/types-messages";
+import type { Message } from "./types.ts";
 
 export interface CheckpointTask {
 	id: string | number;

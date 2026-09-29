@@ -13,7 +13,7 @@
 //   finish   — terminate the run with the given outcome
 // Phases mutate the context in place; only the skeleton decides control flow.
 
-import { compactToFit, toMessages } from "../compaction/engine.ts";
+import { compactToFit, toMessages } from "@logician/log-compaction/engine";
 import type { AgentSettings } from "../config/agent-settings.ts";
 import { resolveAgentSettings } from "../config/agent-settings.ts";
 import { resolveModelContextWindow } from "../config/models.ts";
@@ -65,6 +65,7 @@ import type {
 	RunAgentLoopConfig,
 	RunAgentLoopContext,
 } from "./agent-harness.ts";
+import type { AppendOnlyContextManager } from "./append-only-context.ts";
 import {
 	assistantText,
 	emitMessagePair,
@@ -77,7 +78,6 @@ import type { ProviderTurnState } from "./provider-turn.ts";
 import { requestAssistantTurn } from "./provider-turn.ts";
 import type { ToolBatchResult } from "./tool-batch-controller.ts";
 import { executeToolBatch } from "./tool-batch-controller.ts";
-import { AppendOnlyContextManager } from "./append-only-context.ts";
 
 // A steering interrupt cancels the in-flight provider call to redirect the
 // run, not to stop it — the harness auto-continues with the queued steering
@@ -638,10 +638,7 @@ export async function requestProviderTurn(
 	// This caches the prefix on the stable-prefix tracker for KV-cache
 	// optimization; the return value is intentionally discarded.
 	const toolDefs = ctx.registry.toToolDefinitions();
-	ctx.appendOnlyContext.build(
-		ctx.context.systemPrompt ?? "",
-		toolDefs,
-	);
+	ctx.appendOnlyContext.build(ctx.context.systemPrompt ?? "", toolDefs);
 
 	// Sync the full canonical conversation into the append-only log.
 	// Only canonical messages go into the persistent log — transformContext
@@ -993,7 +990,9 @@ export async function manageContextBudget(
 				ctx.config.onContextCompacted?.(ctx.messages);
 				// Sync the append-only log with the compacted result.
 				ctx.appendOnlyContext.resetSyncCursor();
-				ctx.appendOnlyContext.syncMessages(compacted.messages as AgentMessage[]);
+				ctx.appendOnlyContext.syncMessages(
+					compacted.messages as AgentMessage[],
+				);
 				await ctx.emit({
 					type: "context_update",
 					tokens: compacted.tokensAfter,

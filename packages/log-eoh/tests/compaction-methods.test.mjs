@@ -39,7 +39,10 @@ describe("Compaction Method Types", () => {
 
 	it("has descriptions for all methods", () => {
 		for (const choice of COMPACTION_METHOD_CHOICES) {
-			assert.ok(choice.description.length > 0, `description missing for ${choice.value}`);
+			assert.ok(
+				choice.description.length > 0,
+				`description missing for ${choice.value}`,
+			);
 		}
 	});
 
@@ -117,11 +120,14 @@ describe("getCompactionMethodDescription", () => {
 
 describe("resolveCompactionMethod", () => {
 	it("returns snapcompact when mode is snapcompact", () => {
-		const result = resolveCompactionMethod({ mode: "snapcompact" }, {
-			serverCompactionAvailable: false,
-			snapcompactAvailable: false, // even if unavailable, mode override wins
-			llmAvailable: true,
-		});
+		const result = resolveCompactionMethod(
+			{ mode: "snapcompact" },
+			{
+				serverCompactionAvailable: false,
+				snapcompactAvailable: false, // even if unavailable, mode override wins
+				llmAvailable: true,
+			},
+		);
 		assert.equal(result, "snapcompact");
 	});
 
@@ -246,10 +252,7 @@ describe("isMethodAvailable", () => {
 	it("handoff and soft require llmAvailable", () => {
 		assert.ok(isMethodAvailable("handoff", { llmAvailable: true }));
 		assert.ok(isMethodAvailable("soft", { llmAvailable: true }));
-		assert.equal(
-			isMethodAvailable("handoff", { llmAvailable: false }),
-			false,
-		);
+		assert.equal(isMethodAvailable("handoff", { llmAvailable: false }), false);
 	});
 });
 
@@ -260,7 +263,10 @@ describe("getFallbackChain", () => {
 			snapcompactAvailable: false,
 			llmAvailable: true,
 		};
-		const chain = getFallbackChain({ methodOrder: ["remote", "snapcompact", "shake"] }, caps);
+		const chain = getFallbackChain(
+			{ methodOrder: ["remote", "snapcompact", "shake"] },
+			caps,
+		);
 		assert.deepEqual(chain, ["remote", "shake"]); // snapcompact filtered out
 	});
 
@@ -313,6 +319,9 @@ describe("shouldUseServerCompaction", () => {
 			snapcompactAvailable: false,
 			llmAvailable: true,
 		};
-		assert.equal(shouldUseServerCompaction({ methodOrder: ["remote", "shake"] }, caps), false);
+		assert.equal(
+			shouldUseServerCompaction({ methodOrder: ["remote", "shake"] }, caps),
+			false,
+		);
 	});
 });

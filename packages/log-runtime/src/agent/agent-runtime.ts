@@ -594,7 +594,18 @@ export class AgentRuntime {
 			this.#lastPhases = currentPhases;
 			this.emit({
 				type: "todos",
-				phases: currentPhases,
+				phases: currentPhases.map(phase => ({
+					name: phase.name,
+					tasks: phase.tasks.map(t => ({
+						content: t.content,
+						status: t.status as
+							| "pending"
+							| "in_progress"
+							| "completed"
+							| "abandoned",
+						blocker: t.blocker,
+					})),
+				})),
 				completedTasks: transitions,
 			});
 		});

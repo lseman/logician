@@ -1,5 +1,4 @@
 import type { Encoding } from "@logician/log-natives";
-import { SNAPCOMPACT_PRESERVE_KEY } from "@logician/log-snapcompact";
 import type {
 	AgentMessage,
 	BashExecutionMessage,
@@ -11,11 +10,12 @@ import {
 	isCompactionSummary,
 	isCustomMessage,
 	isLlmMessage,
+	SNAPCOMPACT_PRESERVE_KEY,
 } from "../types/messages.ts";
 import { loadNativeTokenizer } from "./native-tokenizer.ts";
 
 /** Minimal shape this module needs from a snapcompact `Frame` (see
- * runtime/compaction/snapcompact.ts) — duck-typed to avoid a capabilities ->
+ * compaction/snapcompact.ts) — duck-typed to avoid a capabilities ->
  * runtime dependency across layers. */
 interface SnapcompactFrame {
 	data: string;

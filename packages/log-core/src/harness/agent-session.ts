@@ -15,7 +15,7 @@
 // Optional `onEvent` callback emits UI-level events (queue updates, phase
 // changes) so the host (AgentRuntime) can map them to RuntimeEvent.
 
-import type { CompactionSettings } from "../compaction/engine.ts";
+import type { CompactionSettings } from "@logician/log-compaction/engine";
 import { validateAgentConfig } from "../config/config-validator.ts";
 import { ConfigurationStore } from "../config/configuration-store.ts";
 import {

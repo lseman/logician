@@ -22,8 +22,8 @@ import type {
 	Message,
 	Tool,
 } from "../types/messages.ts";
-import { AppendOnlyContextManager } from "./append-only-context.ts";
 import { taskObjectiveFromMessages } from "./adaptive-mode.ts";
+import { AppendOnlyContextManager } from "./append-only-context.ts";
 import { emitMessagePair, withSystemPrompt } from "./callbacks.ts";
 import type { AgentLoopConfig } from "./config.ts";
 import { createProviderTurnState } from "./provider-turn.ts";

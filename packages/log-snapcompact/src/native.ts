@@ -5,7 +5,9 @@
 // the generated log-natives typings don't declare them. Their contract is
 // declared here instead, next to the only code that uses it.
 
-import * as natives from "@logician/log-natives";
+// Native addon — only needed at runtime. For type-checking, the types below are
+// sufficient; the actual .node addon is loaded from log-natives at runtime.
+import * as natives from "@logician/log-natives" /* @ts-ignore: runtime addon */;
 
 /**
  * Render one snapcompact frame on a libuv worker: print pre-normalized text

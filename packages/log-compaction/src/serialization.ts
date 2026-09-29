@@ -1,12 +1,13 @@
 // ── Compaction utilities ────────────────────────────────────────────────────────
 
-import { DEFAULT_TRUNCATION } from "@logician/log-core/types-config";
+import { DEFAULT_TRUNCATION } from "./types.ts";
 
 // ============================================================================
 // Message Serialization — Pi's version with thinking block support
 // ============================================================================
 
-const TOOL_RESULT_MAX_CHARS = DEFAULT_TRUNCATION.compactionSummaryMaxChars;
+const TOOL_RESULT_MAX_CHARS =
+	DEFAULT_TRUNCATION.compactionSummaryMaxChars ?? 2000;
 
 function safeJsonStringify(value: unknown): string {
 	try {

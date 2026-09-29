@@ -12,6 +12,7 @@
 // - Usage metrics: tokensBefore / tokensAfter on compaction results
 
 import { randomUUID } from "node:crypto";
+import { serializeConversation } from "./serialization.ts";
 import {
 	type Archive,
 	computeFrameTokenOverhead,
@@ -19,14 +20,9 @@ import {
 	type FrameConfig,
 	PRESERVE_KEY,
 	compact as snapcompact,
-} from "@logician/log-snapcompact";
-import { DEFAULT_TRUNCATION } from "@logician/log-core/types-config";
-import type {
-	AgentMessage,
-	CompactableMessage,
-	Message,
-} from "@logician/log-core/types-messages";
-import { serializeConversation } from "./serialization.ts";
+} from "./snapcompact.ts";
+import type { AgentMessage, CompactableMessage, Message } from "./types.ts";
+import { DEFAULT_TRUNCATION } from "./types.ts";
 
 // ============================================================================
 // Types

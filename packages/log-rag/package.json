@@ -1,7 +1,7 @@
 {
 	"name": "@logician/log-rag",
 	"version": "0.2.0",
-	"description": "SOTA RAG — Hybrid search (dense + BM25), smart chunking, cross-encoder reranking, query rewriting, context management",
+	"description": "SOTA RAG \u2014 Hybrid search (dense + BM25), smart chunking, cross-encoder reranking, query rewriting, context management",
 	"type": "module",
 	"main": "src/index.ts",
 	"exports": {
@@ -14,7 +14,9 @@
 		"./query": "./src/query.ts",
 		"./context": "./src/context.ts",
 		"./eval": "./src/eval.ts",
-		"./config": "./src/config.ts"
+		"./config": "./src/config.ts",
+		"./*": "./src/*.ts",
+		"./*.js": "./src/*.ts"
 	},
 	"scripts": {
 		"test": "bun test $(find src -name '*.test.ts' -type f -print)",
@@ -23,5 +25,12 @@
 	"dependencies": {
 		"@huggingface/transformers": "catalog:",
 		"usearch": "catalog:"
+	},
+	"files": [
+		"src"
+	],
+	"engines": {
+		"node": ">=22.19.0",
+		"bun": ">=1.3.14"
 	}
 }

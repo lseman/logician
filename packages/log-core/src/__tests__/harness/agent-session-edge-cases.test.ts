@@ -1,11 +1,12 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { AgentSession, HarnessBusyError } from "../../harness/agent-session.ts";
+import type { LLMBackend } from "../../provider/backend.ts";
 import type { AgentConfig } from "../../types/config.ts";
 import { FakeBackend, textResponse } from "../fake-backend.ts";
 
 function makeHarness(
-	backend: FakeBackend,
+	backend: LLMBackend,
 	configOverrides?: Partial<AgentConfig>,
 ): AgentSession {
 	const config: AgentConfig = {

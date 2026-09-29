@@ -24,7 +24,6 @@ const MODULE_LAYER = new Map([
 	["ttsr", 3],
 	["policy", 3],
 	["context", 3],
-	["compaction", 4],
 	// Orchestration: the agent loop and its hook/extension surfaces.
 	["loop", 5],
 	["hooks", 5],
@@ -74,8 +73,6 @@ describe("core architecture boundaries", () => {
 		const offenders: string[] = [];
 		// Files in log-core that import from @logician/log-snapcompact (allowed)
 		const allowed = new Set([
-			"compaction/orchestration.ts",
-			"compaction/engine.ts",
 			"provider/messages.ts",
 		]);
 		for (const file of await sourceFiles(sourceRoot)) {
@@ -139,6 +136,8 @@ describe("core architecture boundaries", () => {
 		) as { exports?: Record<string, string> };
 		const missing: string[] = [];
 		for (const [name, target] of Object.entries(packageJson.exports ?? {})) {
+			// Skip wildcard subpath exports — they don't resolve to individual files
+			if (name.endsWith('./*') || name.endsWith('./*.js')) continue;
 			try {
 				await readFile(path.resolve(packageRoot, target));
 			} catch {

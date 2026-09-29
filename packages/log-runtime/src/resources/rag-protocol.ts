@@ -57,7 +57,7 @@ function parseJsonArgs(url: InternalUrl, content: string): JsonArgs {
  */
 async function loadPipeline(cwd: string) {
 	const { getPipeline } = await import("../capabilities/rag/index.ts");
-	return getPipeline(cwd);
+	return await getPipeline(cwd);
 }
 
 export class RagProtocolHandler implements ProtocolHandler {
@@ -125,7 +125,7 @@ export class RagProtocolHandler implements ProtocolHandler {
 					contentType: "text/markdown",
 				};
 			}
-			const lines = documentIds.map(id => `- \`${id}\``).join("\n");
+			const lines = documentIds.map((id: string) => `- \`${id}\``).join("\n");
 			return {
 				url: url.href,
 				content: `# RAG\n\n${documentIds.length} document(s), ${chunkCount} chunk(s) indexed:\n\n${lines}\n`,

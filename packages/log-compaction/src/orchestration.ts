@@ -4,18 +4,23 @@
 // Delegates to the single compaction engine (compactToFit) shared with the
 // loop's context-full retry and the builtin proactive hook.
 
-import type { FrameConfig } from "@logician/log-snapcompact";
-import type { LLMBackend } from "@logician/log-core/provider-backend";
-import { estimateChatPayloadTokens } from "@logician/log-core/provider-messages";
-import { generateCompactionSummary } from "@logician/log-core/session-summary-generation";
-import type { ThinkingLevel } from "@logician/log-core/types-config";
-import type { CompactableMessage, Message } from "@logician/log-core/types-messages";
 import {
 	type CompactionSettings,
 	type CompactToFitResult,
 	compactToFit,
 	shakeCompaction,
 } from "./engine.ts";
+import type { FrameConfig } from "./snapcompact.ts";
+import type {
+	CompactableMessage,
+	LLMBackend,
+	Message,
+	ThinkingLevel,
+} from "./types.ts";
+import {
+	estimateChatPayloadTokens,
+	generateCompactionSummary,
+} from "./types.ts";
 
 export interface CompactionOutcome {
 	changed: boolean;
@@ -113,11 +118,19 @@ export async function runCompaction(
 		// LLM (or auto that shake couldn't satisfy): summarize older turns.
 		const summarize = async (older: CompactableMessage[]) => {
 			if (options.presetSummary) return options.presetSummary;
-			return generateCompactionSummary(backend, older as Message[], [], {
-				temperature: options.temperature,
-				maxTokens: options.maxTokens,
-				thinkingLevel: options.thinkingLevel,
-			});
+			const genOpts: Parameters<typeof generateCompactionSummary>[3] = {};
+			if (options.temperature !== undefined)
+				genOpts.temperature = options.temperature;
+			if (options.maxTokens !== undefined)
+				genOpts.maxTokens = options.maxTokens;
+			if (options.thinkingLevel !== undefined)
+				genOpts.thinkingLevel = options.thinkingLevel;
+			return generateCompactionSummary(
+				backend,
+				older as Message[],
+				[],
+				genOpts,
+			);
 		};
 		pass = await compactToFit(shaken.messages, {
 			triggerTokens: 0,

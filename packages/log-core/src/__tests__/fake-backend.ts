@@ -2,7 +2,7 @@
 // A responder gets the generate options (for callbacks/signal) and returns an
 // LLMResponse — or a promise that settles however the test scripts it.
 
-import type { RemoteCompactionResult } from "../compaction/engine.ts";
+import type { RemoteCompactionResult } from "@logician/log-compaction/engine";
 import type {
 	GenerateOptions,
 	LLMBackend,
@@ -18,7 +18,7 @@ export function textResponse(content: string): LLMResponse {
 	return { content, toolCalls: [], stopReason: "stop" };
 }
 
-export class FakeBackend implements LLMBackend {
+export class FakeBackend /* implements LLMBackend */ {
 	readonly model = "fake";
 	calls = 0;
 	private responders: Responder[];
@@ -27,7 +27,7 @@ export class FakeBackend implements LLMBackend {
 		this.responders = responders;
 	}
 
-	withModel(): LLMBackend {
+	withModel(_model: string): LLMBackend {
 		return this;
 	}
 

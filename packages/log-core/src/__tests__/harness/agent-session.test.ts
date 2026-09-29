@@ -16,6 +16,7 @@ import {
 	HarnessBusyError,
 	HarnessConfigurationError,
 } from "../../harness/agent-session.ts";
+import type { LLMBackend } from "../../provider/backend.ts";
 import { BackendError } from "../../provider/backend.ts";
 import {
 	SessionCorruptionError,
@@ -25,7 +26,7 @@ import {
 import type { AgentConfig } from "../../types/config.ts";
 import { FakeBackend, textResponse } from "../fake-backend.ts";
 
-function makeHarness(backend: FakeBackend, cwd?: string): AgentSession {
+function makeHarness(backend: LLMBackend, cwd?: string): AgentSession {
 	const config: AgentConfig = {
 		baseUrl: "http://fake",
 		model: "fake",

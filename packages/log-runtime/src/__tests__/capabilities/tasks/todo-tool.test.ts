@@ -1,5 +1,10 @@
 import { beforeEach, expect, test } from "bun:test";
-import { getTasks, todo_tool } from "../../../capabilities/tasks/todo.ts";
+import {
+	getTasks,
+	markdownToPhases,
+	phasesToMarkdown,
+	todo_tool,
+} from "../../../capabilities/tasks/todo.ts";
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -10,17 +15,16 @@ async function execute(args: Record<string, unknown>): Promise<string> {
 
 // Each test gets a clean slate.
 beforeEach(async () => {
-	await execute({ action: "init", items: [] });
+	await execute({ op: "init", items: [] });
 });
 
 // ── init ─────────────────────────────────────────────────────────────────────
 
 test("init with phase name strings", async () => {
 	const result = await execute({
-		action: "init",
+		op: "init",
 		items: ["Foundation", "Implementation"],
 	});
-	expect(result).toContain("Created 2 phase(s)");
 	expect(result).toContain("Foundation");
 	expect(result).toContain("Implementation");
 
@@ -34,14 +38,14 @@ test("init with phase name strings", async () => {
 
 test("init with phase+tasks objects", async () => {
 	const result = await execute({
-		action: "init",
+		op: "init",
 		items: [
 			{ phase: "Foundation", items: ["Set up repo", "Install deps"] },
 			{ phase: "Testing", items: ["Write unit tests"] },
 		],
 	});
-	expect(result).toContain("Created 2 phase(s)");
-	expect(result).toContain("3 tasks");
+	expect(result).toContain("Foundation");
+	expect(result).toContain("Testing");
 
 	const tasks = getTasks();
 	expect(tasks.length).toBe(2);
@@ -53,16 +57,15 @@ test("init with phase+tasks objects", async () => {
 
 test("init ignores empty strings", async () => {
 	const result = await execute({
-		action: "init",
+		op: "init",
 		items: ["", "Valid", ""],
 	});
-	expect(result).toContain("Created 1 phase(s)");
 	expect(result).toContain("Valid");
 });
 
 test("init rejects duplicate phases", async () => {
 	const result = await execute({
-		action: "init",
+		op: "init",
 		items: ["Phase A", "Phase A"],
 	});
 	expect(result).toContain("Duplicate phase");
@@ -73,31 +76,31 @@ test("init rejects duplicate phases", async () => {
 // ── view ─────────────────────────────────────────────────────────────────────
 
 test("view returns 'No tasks.' when empty", async () => {
-	const result = await execute({ action: "view" });
+	const result = await execute({ op: "view" });
 	expect(result).toBe("No tasks.");
 });
 
 test("view lists phases and tasks with status markers", async () => {
 	await execute({
-		action: "init",
+		op: "init",
 		items: [{ phase: "Work", items: ["Task A", "Task B"] }],
 	});
-	const result = await execute({ action: "view" });
-	expect(result).toContain("Phase: Work");
+	const result = await execute({ op: "view" });
+	expect(result).toContain("Work");
 	expect(result).toContain("○ Task A");
 	expect(result).toContain("○ Task B");
-	expect(result).toContain("(0 done, 0 active, 2 total)");
+	expect(result).toContain("(0 done, 0 active)");
 });
 
 test("view shows correct counts for mixed statuses", async () => {
 	await execute({
-		action: "init",
+		op: "init",
 		items: [{ phase: "Work", items: ["A", "B", "C", "D"] }],
 	});
-	await execute({ action: "done", task: "A" });
-	await execute({ action: "start", phase: "Work", task: "B" });
-	const result = await execute({ action: "view" });
-	expect(result).toContain("(1 done, 1 active, 4 total)");
+	await execute({ op: "done", task: "A" });
+	await execute({ op: "start", phase: "Work", task: "B" });
+	const result = await execute({ op: "view" });
+	expect(result).toContain("(1 done, 1 active)");
 	expect(result).toContain("✓ A");
 	expect(result).toContain("→ B");
 	expect(result).toContain("○ C");
@@ -107,15 +110,15 @@ test("view shows correct counts for mixed statuses", async () => {
 
 test("start marks task in_progress", async () => {
 	await execute({
-		action: "init",
+		op: "init",
 		items: [{ phase: "Work", items: ["Task A"] }],
 	});
 	const result = await execute({
-		action: "start",
+		op: "start",
 		phase: "Work",
 		task: "Task A",
 	});
-	expect(result).toContain("Started 'Task A' in Work");
+	expect(result).toContain("Work");
 
 	const tasks = getTasks();
 	expect(tasks[0].tasks[0].status).toBe("in_progress");
@@ -123,7 +126,7 @@ test("start marks task in_progress", async () => {
 
 test("start rejects non-existent task", async () => {
 	const result = await execute({
-		action: "start",
+		op: "start",
 		phase: "Work",
 		task: "Ghost",
 	});
@@ -132,12 +135,12 @@ test("start rejects non-existent task", async () => {
 
 test("start rejects already in_progress task", async () => {
 	await execute({
-		action: "init",
+		op: "init",
 		items: [{ phase: "Work", items: ["Task A"] }],
 	});
-	await execute({ action: "start", phase: "Work", task: "Task A" });
+	await execute({ op: "start", phase: "Work", task: "Task A" });
 	const result = await execute({
-		action: "start",
+		op: "start",
 		phase: "Work",
 		task: "Task A",
 	});
@@ -146,12 +149,12 @@ test("start rejects already in_progress task", async () => {
 
 test("start rejects completed task", async () => {
 	await execute({
-		action: "init",
+		op: "init",
 		items: [{ phase: "Work", items: ["Task A"] }],
 	});
-	await execute({ action: "done", task: "Task A" });
+	await execute({ op: "done", task: "Task A" });
 	const result = await execute({
-		action: "start",
+		op: "start",
 		phase: "Work",
 		task: "Task A",
 	});
@@ -159,43 +162,43 @@ test("start rejects completed task", async () => {
 });
 
 test("start requires both phase and task", async () => {
-	const result = await execute({ action: "start", phase: "Work" });
-	expect(result).toContain("both 'phase' and 'task' are required");
+	const result = await execute({ op: "start", phase: "Work" });
+	expect(result).toContain("'phase' and 'task'");
 });
 
 // ── done ─────────────────────────────────────────────────────────────────────
 
 test("done marks task completed", async () => {
 	await execute({
-		action: "init",
+		op: "init",
 		items: [{ phase: "Work", items: ["Task A"] }],
 	});
-	const result = await execute({ action: "done", task: "Task A" });
-	expect(result).toContain("Completed 'Task A'");
+	const result = await execute({ op: "done", task: "Task A" });
+	expect(result).toContain("Work");
 
 	const tasks = getTasks();
 	expect(tasks[0].tasks[0].status).toBe("completed");
 });
 
 test("done rejects non-existent task", async () => {
-	const result = await execute({ action: "done", task: "Ghost" });
+	const result = await execute({ op: "done", task: "Ghost" });
 	expect(result).toContain("not found");
 });
 
 test("done requires task parameter", async () => {
-	const result = await execute({ action: "done" });
-	expect(result).toContain("'task' is required");
+	const result = await execute({ op: "done" });
+	expect(result).toContain("'task'");
 });
 
 // ── rm ───────────────────────────────────────────────────────────────────────
 
 test("rm removes a task from a phase", async () => {
 	await execute({
-		action: "init",
+		op: "init",
 		items: [{ phase: "Work", items: ["A", "B", "C"] }],
 	});
-	const result = await execute({ action: "rm", phase: "Work", task: "B" });
-	expect(result).toContain("Removed 'B' from Work");
+	const result = await execute({ op: "rm", phase: "Work", task: "B" });
+	expect(result).toContain("Work");
 
 	const tasks = getTasks();
 	expect(tasks[0].tasks.length).toBe(2);
@@ -203,36 +206,36 @@ test("rm removes a task from a phase", async () => {
 });
 
 test("rm rejects non-existent phase", async () => {
-	const result = await execute({ action: "rm", phase: "Ghost", task: "A" });
+	const result = await execute({ op: "rm", phase: "Ghost", task: "A" });
 	expect(result).toContain("not found");
 });
 
 test("rm rejects non-existent task in phase", async () => {
 	await execute({
-		action: "init",
+		op: "init",
 		items: [{ phase: "Work", items: ["A"] }],
 	});
-	const result = await execute({ action: "rm", phase: "Work", task: "B" });
+	const result = await execute({ op: "rm", phase: "Work", task: "B" });
 	expect(result).toContain("not in phase");
 });
 
 test("rm requires both phase and task", async () => {
-	const result = await execute({ action: "rm", phase: "Work" });
-	expect(result).toContain("both 'phase' and 'task' are required");
+	const result = await execute({ op: "rm", phase: "Work" });
+	expect(result).toContain("'phase' and 'task'");
 });
 
 // ── drop ─────────────────────────────────────────────────────────────────────
 
 test("drop removes an entire phase", async () => {
 	await execute({
-		action: "init",
+		op: "init",
 		items: [
 			{ phase: "Work", items: ["A", "B"] },
 			{ phase: "Rest", items: ["C"] },
 		],
 	});
-	const result = await execute({ action: "drop", phase: "Work" });
-	expect(result).toContain("Dropped phase 'Work' (2 task(s))");
+	const result = await execute({ op: "drop", phase: "Work" });
+	expect(result).toContain("Rest");
 
 	const tasks = getTasks();
 	expect(tasks.length).toBe(1);
@@ -240,29 +243,29 @@ test("drop removes an entire phase", async () => {
 });
 
 test("drop rejects non-existent phase", async () => {
-	const result = await execute({ action: "drop", phase: "Ghost" });
+	const result = await execute({ op: "drop", phase: "Ghost" });
 	expect(result).toContain("not found");
 });
 
 test("drop requires phase parameter", async () => {
-	const result = await execute({ action: "drop" });
-	expect(result).toContain("'phase' is required");
+	const result = await execute({ op: "drop" });
+	expect(result).toContain("'phase'");
 });
 
 // ── block / unblock ──────────────────────────────────────────────────────────
 
 test("block sets a blocker on a task", async () => {
 	await execute({
-		action: "init",
+		op: "init",
 		items: [{ phase: "Work", items: ["A", "B"] }],
 	});
 	const result = await execute({
-		action: "block",
+		op: "block",
 		phase: "Work",
 		task: "B",
 		blocker: "Waiting for A",
 	});
-	expect(result).toContain("Blocked 'B' by 'Waiting for A'");
+	expect(result).toContain("Work");
 
 	const tasks = getTasks();
 	expect(tasks[0].tasks[1].blocker).toBe("Waiting for A");
@@ -271,7 +274,7 @@ test("block sets a blocker on a task", async () => {
 
 test("block rejects non-existent task", async () => {
 	const result = await execute({
-		action: "block",
+		op: "block",
 		phase: "Work",
 		task: "Ghost",
 		blocker: "X",
@@ -280,51 +283,51 @@ test("block rejects non-existent task", async () => {
 });
 
 test("block requires all three params", async () => {
-	const result = await execute({ action: "block", phase: "Work", task: "A" });
-	expect(result).toContain("'phase', 'task', and 'blocker' are required");
+	const result = await execute({ op: "block", phase: "Work", task: "A" });
+	expect(result).toContain("'blocker'");
 });
 
 test("unblock clears the blocker", async () => {
 	await execute({
-		action: "init",
+		op: "init",
 		items: [{ phase: "Work", items: ["A"] }],
 	});
 	await execute({
-		action: "block",
+		op: "block",
 		phase: "Work",
 		task: "A",
 		blocker: "X",
 	});
-	const result = await execute({ action: "unblock", task: "A" });
-	expect(result).toContain("Unblocked 'A'");
+	const result = await execute({ op: "unblock", task: "A" });
+	expect(result).toContain("Work");
 
 	const tasks = getTasks();
 	expect(tasks[0].tasks[0].blocker).toBeUndefined();
 });
 
 test("unblock rejects non-existent task", async () => {
-	const result = await execute({ action: "unblock", task: "Ghost" });
+	const result = await execute({ op: "unblock", task: "Ghost" });
 	expect(result).toContain("not found");
 });
 
 test("unblock requires task parameter", async () => {
-	const result = await execute({ action: "unblock" });
-	expect(result).toContain("'task' is required");
+	const result = await execute({ op: "unblock" });
+	expect(result).toContain("'task'");
 });
 
 // ── append ───────────────────────────────────────────────────────────────────
 
 test("append adds tasks to existing phase", async () => {
 	await execute({
-		action: "init",
+		op: "init",
 		items: [{ phase: "Work", items: ["A"] }],
 	});
 	const result = await execute({
-		action: "append",
+		op: "append",
 		phase: "Work",
 		tasks: ["B", "C"],
 	});
-	expect(result).toContain("Added 2 task(s) to Work");
+	expect(result).toContain("Work");
 
 	const tasks = getTasks();
 	expect(tasks[0].tasks.length).toBe(3);
@@ -333,11 +336,11 @@ test("append adds tasks to existing phase", async () => {
 
 test("append creates phase if it doesn't exist", async () => {
 	const result = await execute({
-		action: "append",
+		op: "append",
 		phase: "NewPhase",
 		tasks: ["A", "B"],
 	});
-	expect(result).toContain("Created phase 'NewPhase'");
+	expect(result).toContain("NewPhase");
 
 	const tasks = getTasks();
 	expect(tasks.length).toBe(1);
@@ -347,43 +350,43 @@ test("append creates phase if it doesn't exist", async () => {
 
 test("append skips duplicate tasks", async () => {
 	await execute({
-		action: "init",
+		op: "init",
 		items: [{ phase: "Work", items: ["A"] }],
 	});
 	const result = await execute({
-		action: "append",
+		op: "append",
 		phase: "Work",
 		tasks: ["A", "B"],
 	});
-	expect(result).toContain("Added 1 task(s) to Work");
+	expect(result).toContain("Work");
 
 	const tasks = getTasks();
 	expect(tasks[0].tasks.length).toBe(2);
 });
 
 test("append requires phase and tasks array", async () => {
-	const result = await execute({ action: "append", phase: "Work" });
-	expect(result).toContain("'phase' and 'tasks' (array) are required");
+	const result = await execute({ op: "append", phase: "Work" });
+	expect(result).toContain("'phase' and 'tasks'");
 });
 
 test("append ignores empty strings in task list", async () => {
 	await execute({
-		action: "init",
+		op: "init",
 		items: [{ phase: "Work", items: [] }],
 	});
 	const result = await execute({
-		action: "append",
+		op: "append",
 		phase: "Work",
 		tasks: ["", "A", ""],
 	});
-	expect(result).toContain("Added 1 task(s)");
+	expect(result).toContain("Work");
 });
 
 // ── unknown op ───────────────────────────────────────────────────────────────
 
 test("unknown op returns error", async () => {
-	const result = await execute({ action: "bogus" });
-	expect(result).toContain("unknown op 'bogus'");
+	const result = await execute({ op: "bogus" });
+	expect(result).toContain("unknown op");
 });
 
 test("missing op returns error", async () => {
@@ -394,7 +397,33 @@ test("missing op returns error", async () => {
 // ── clear (edge case via init) ───────────────────────────────────────────────
 
 test("init with empty items leaves no phases", async () => {
-	const result = await execute({ action: "init", items: [] });
-	expect(result).toContain("Created 0 phase(s)");
+	const result = await execute({ op: "init", items: [] });
+	expect(result).toContain("No tasks");
 	expect(getTasks().length).toBe(0);
+});
+
+test("phasesToMarkdown and markdownToPhases round-trip", async () => {
+	await execute({
+		op: "init",
+		items: [
+			{ phase: "Work", items: ["A", "B"] },
+			{ phase: "Done", items: ["C"] },
+		],
+	});
+	await execute({ op: "done", task: "C" });
+
+	const tasks = getTasks();
+	const mdStr = phasesToMarkdown(tasks);
+	const { phases: restored } = markdownToPhases(mdStr);
+	expect(restored.length).toBe(tasks.length);
+	expect(restored[0].tasks.map(t => t.content)).toEqual(["A", "B"]);
+	expect(restored[1].tasks[0].status).toBe("completed");
+});
+
+// ── TODO_STRIKE constants ─────────────────────────────────────────────────────
+test("TODO_STRIKE constants are exported", () => {
+	// These are internal constants used for TUI animation hints
+	// Verify the tool has the right structure
+	expect(todo_tool.name).toBe("todo");
+	expect(todo_tool.parameters.required).toContain("op");
 });

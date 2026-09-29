@@ -10,7 +10,7 @@ export {
 	microCompactCompactableMessages,
 	pruneHistoricalToolOutputs,
 	shakeCompaction,
-} from "./compaction/engine.ts";
+} from "@logician/log-compaction";
 export { resolveAgentSettings } from "./config/agent-settings.ts";
 export {
 	AdaptiveContextController,

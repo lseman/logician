@@ -3,7 +3,6 @@
 		"target": "ES2023",
 		"module": "ESNext",
 		"moduleResolution": "bundler",
-		"rootDir": "src",
 		"strict": true,
 		"noUnusedLocals": true,
 		"noUnusedParameters": true,
@@ -11,7 +10,11 @@
 		"skipLibCheck": true,
 		"allowImportingTsExtensions": true,
 		"noEmit": true,
-		"types": ["node", "bun-types"]
+		"types": ["node", "bun-types"],
+		"paths": {
+			"@logician/log-snapcompact": ["../log-snapcompact/src/snapcompact.ts"],
+			"@logician/log-natives": ["../log-natives/index.d.ts"]
+		}
 	},
 	"include": ["src/**/*"]
 }

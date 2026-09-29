@@ -9,7 +9,7 @@
  * terminal outcome.
  */
 
-import { compactToFit, toMessages } from "../compaction/engine.ts";
+import { compactToFit, toMessages } from "@logician/log-compaction/engine";
 import type { AgentSettings } from "../config/agent-settings.ts";
 import type { OutputGuard } from "../guards/output-guard.ts";
 import { filterProviderReplayMessages } from "../guards/refusal-detection.ts";

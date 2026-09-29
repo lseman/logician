@@ -18,7 +18,6 @@ import type { Tool } from "@logician/log-core";
 import { ensureInsideCwd, resolvePath } from "../shared/path-utils.js";
 import {
 	type AstEditResult,
-	type AstEditResult as AstEditResultInner,
 	type AstOp,
 	applyFileEdits,
 	executeAstOp,
