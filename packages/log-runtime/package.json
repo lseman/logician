@@ -27,21 +27,20 @@
 		"typecheck": "tsc --noEmit"
 	},
 	"dependencies": {
-		"@logician/log-autoresearch": "0.2.0",
-		"@logician/log-core": "0.2.0",
-		"@logician/log-eoh": "0.1.0",
+		"@logician/log-autoresearch": "workspace:*",
+		"@logician/log-core": "workspace:*",
+		"@logician/log-eoh": "workspace:*",
 		"@logician/log-natives": "workspace:*",
-		"@logician/log-rag": "0.2.0",
+		"@logician/log-rag": "workspace:*",
 		"@logician/log-snapcompact": "workspace:*",
-		"adm-zip": "^0.6.1",
-		"emphasize": "^7.0.0",
-		"ignore": "^7.0.5",
-		"puppeteer": "^25.10.0",
-		"tar-stream": "^3.2.1"
+		"adm-zip": "catalog:",
+		"emphasize": "catalog:",
+		"ignore": "catalog:",
+		"puppeteer": "catalog:"
 	},
 	"devDependencies": {
-		"@types/node": "^22.0.0",
-		"bun-types": "^1.3.14",
-		"typescript": "^7.0.2"
+		"@types/node": "catalog:",
+		"bun-types": "catalog:",
+		"typescript": "catalog:"
 	}
 }

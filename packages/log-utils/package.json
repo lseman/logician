@@ -1,0 +1,16 @@
+{
+	"name": "@logician/log-utils",
+	"version": "0.1.0",
+	"description": "Shared utilities for Logician \u2014 async, retry, timing, type guards",
+	"type": "module",
+	"main": "src/index.ts",
+	"scripts": {
+		"test": "bun test $(find src -name '*.test.ts' -type f -print)",
+		"typecheck": "tsc --noEmit"
+	},
+	"devDependencies": {
+		"@types/node": "catalog:",
+		"bun-types": "catalog:",
+		"typescript": "catalog:"
+	}
+}

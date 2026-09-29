@@ -15,8 +15,8 @@
 		"@logician/log-natives": "workspace:*"
 	},
 	"devDependencies": {
-		"@types/node": "^22.0.0",
-		"bun-types": "^1.3.14",
-		"typescript": "^7.0.2"
+		"@types/node": "catalog:",
+		"bun-types": "catalog:",
+		"typescript": "catalog:"
 	}
 }

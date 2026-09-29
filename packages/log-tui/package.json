@@ -14,17 +14,14 @@
 		"typecheck": "tsc --noEmit"
 	},
 	"dependencies": {
-		"@logician/log-core": "0.2.0",
-		"@logician/log-runtime": "0.2.0",
-		"@logician/log-autoresearch": "0.2.0",
-		"string-width": "^8.2.2"
+		"@logician/log-autoresearch": "workspace:*",
+		"@logician/log-core": "workspace:*",
+		"@logician/log-runtime": "workspace:*",
+		"string-width": "catalog:"
 	},
 	"devDependencies": {
-		"@types/node": "^22.0.0",
-		"@typescript-eslint/eslint-plugin": "^8.65.0",
-		"@typescript-eslint/parser": "^8.65.0",
-		"eslint": "^10.8.0",
-		"tsx": "^4.23.1",
-		"typescript": "^7.0.2"
+		"@types/node": "catalog:",
+		"tsx": "catalog:",
+		"typescript": "catalog:"
 	}
 }

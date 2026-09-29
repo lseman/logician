@@ -1,0 +1,19 @@
+{
+	"name": "@logician/log-compaction",
+	"version": "0.2.0",
+	"description": "Context compaction \u2014 token budget management, summarization, serialization",
+	"type": "module",
+	"main": "src/index.ts",
+	"scripts": {
+		"test": "bun test $(find src -name '*.test.ts' -type f -print)",
+		"typecheck": "tsc --noEmit"
+	},
+	"dependencies": {
+		"@logician/wire": "workspace:*"
+	},
+	"devDependencies": {
+		"@types/node": "catalog:",
+		"bun-types": "catalog:",
+		"typescript": "catalog:"
+	}
+}

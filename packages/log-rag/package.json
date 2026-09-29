@@ -21,7 +21,7 @@
 		"typecheck": "tsc --noEmit"
 	},
 	"dependencies": {
-		"@huggingface/transformers": "^4.2.0",
-		"usearch": "^2.26.0"
+		"@huggingface/transformers": "catalog:",
+		"usearch": "catalog:"
 	}
 }

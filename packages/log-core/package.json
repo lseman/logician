@@ -25,12 +25,12 @@
 	"dependencies": {
 		"@logician/log-natives": "workspace:*",
 		"@logician/wire": "workspace:*",
-		"ignore": "^6.0.2",
-		"yaml": "^2.9.0"
+		"ignore": "catalog:",
+		"yaml": "catalog:"
 	},
 	"devDependencies": {
-		"@types/node": "^22.0.0",
-		"bun-types": "^1.3.14",
-		"typescript": "^7.0.2"
+		"@types/node": "catalog:",
+		"bun-types": "catalog:",
+		"typescript": "catalog:"
 	}
 }
