@@ -9,7 +9,9 @@
 		"typecheck": "tsc --noEmit"
 	},
 	"dependencies": {
-		"@logician/wire": "workspace:*"
+		"@logician/wire": "workspace:*",
+		"@logician/log-snapcompact": "workspace:*",
+		"@logician/log-core": "workspace:*"
 	},
 	"devDependencies": {
 		"@types/node": "catalog:",

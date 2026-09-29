@@ -38,6 +38,8 @@
       "name": "@logician/log-compaction",
       "version": "0.2.0",
       "dependencies": {
+        "@logician/log-core": "workspace:*",
+        "@logician/log-snapcompact": "workspace:*",
         "@logician/wire": "workspace:*",
       },
       "devDependencies": {

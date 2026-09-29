@@ -10,11 +10,26 @@ export type {
 	CompactionSettings,
 	CompactionSummarizer,
 	CompactToFitResult,
-} from "./types.ts";
+} from "./types";
 export {
 	compactToFit,
 	microCompactCompactableMessages,
 	pruneHistoricalToolOutputs,
 	shakeCompaction,
-} from "./engine.ts";
-export { resolveAgentSettings } from "./settings.ts";
+} from "./engine";
+export type {
+	CompactionOutcome,
+} from "./orchestration";
+export {
+	runCompaction,
+	shouldAutoCompact,
+} from "./orchestration";
+export type {
+	CheckpointTask,
+} from "./run-checkpoint";
+export {
+	resetToRunCheckpoint,
+} from "./run-checkpoint";
+export {
+	serializeConversation,
+} from "./serialization";

@@ -1,19 +1,28 @@
 /**
  * Core agent loop — turn management, provider interaction, tool execution.
  *
- * NOTE: This package is a work-in-progress. Currently re-exports from log-core.
- * Full extraction of the agent loop into this package is pending.
+ * This package contains the functional agent loop that drives
+ * message generation, tool execution, and context management.
  */
 
-// Re-export core agent loop types from log-core (temporary)
 export type {
 	RunAgentLoopContext,
 	RunAgentLoopConfig,
-	Message,
-	Tool,
-} from "@logician/log-core";
-export type { AgentEvent } from "@logician/log-core";
+} from "./agent-harness.ts";
 export {
 	runAgentLoop,
 	STEERING_INTERRUPT_SUMMARY,
-} from "@logician/log-core";
+	createSteeringInterruptReason,
+} from "./agent-harness.ts";
+export type { TurnContext } from "./turn-phases.ts";
+export {
+	INNER_PHASES,
+	resolveAcceptance,
+	runAcceptanceRepairPhase,
+	runPhaseSequence,
+	checkRunAbort,
+	finishRun,
+	finalizeRun,
+} from "./turn-phases.ts";
+export type { AgentLoopConfig } from "./config.ts";
+export type { AgentEventSink, Message, Tool } from "@logician/log-core/types-messages";
