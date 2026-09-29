@@ -1129,6 +1129,15 @@ export async function decideTurnContinuation(
 		ctx.runController.requestAcceptanceStop();
 		return BREAK;
 	}
+	// If no tools ran and the model hasn't asked us to stop, there's
+	// nothing left to do — exit the loop. This matches oh-my-pi's
+	// natural termination: the inner loop exits when hasMoreToolCalls
+	// is false and pendingMessages is empty, then the outer loop
+	// falls through to stop policies. We must return BREAK so the
+	// inner loop exits cleanly instead of looping forever.
+	if (toolCalls.length === 0) {
+		return BREAK;
+	}
 
 	const steering = await drainSteering(ctx);
 	if (steering.length > 0) {
