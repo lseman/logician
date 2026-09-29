@@ -77,6 +77,7 @@ import type { ProviderTurnState } from "./provider-turn.ts";
 import { requestAssistantTurn } from "./provider-turn.ts";
 import type { ToolBatchResult } from "./tool-batch-controller.ts";
 import { executeToolBatch } from "./tool-batch-controller.ts";
+import { AppendOnlyContextManager } from "./append-only-context.ts";
 
 // A steering interrupt cancels the in-flight provider call to redirect the
 // run, not to stop it — the harness auto-continues with the queued steering
@@ -153,6 +154,7 @@ export interface TurnContext {
 	readonly textLoopDetector: TextLoopDetector;
 	readonly softToolManager: SoftToolRequirementManager;
 	readonly providerTurnState: ProviderTurnState;
+	readonly appendOnlyContext: AppendOnlyContextManager;
 	readonly cache: ToolResultCache;
 	readonly outputGuard: OutputGuard | null | undefined;
 	readonly tokenEncoding: ReturnType<typeof resolveTokenEncoding>;
@@ -629,6 +631,22 @@ export async function applySoftToolRequirements(
 export async function requestProviderTurn(
 	ctx: TurnContext,
 ): Promise<PhaseOutcome> {
+	// Build the stable prefix: freeze system prompt + tool definitions.
+	// This returns the cached snapshot on the fast path (same prompt + tools),
+	// giving us byte-identical provider payloads for unchanged turns.
+	// Build the stable prefix: freeze system prompt + tool definitions.
+	// This caches the prefix on the stable-prefix tracker for KV-cache
+	// optimization; the return value is intentionally discarded.
+	const toolDefs = ctx.registry.toToolDefinitions();
+	ctx.appendOnlyContext.build(
+		ctx.context.systemPrompt ?? "",
+		toolDefs,
+	);
+
+	// Sync the full canonical conversation into the append-only log.
+	// Only canonical messages go into the persistent log — transformContext
+	// output is request-scoped and must NOT be persisted.
+	ctx.appendOnlyContext.syncMessages(ctx.messages as AgentMessage[]);
 	// transformContext is request-scoped only (ExtensionHooks, not
 	// RunControlHooks) — its result must build this turn's outgoing payload
 	// and nothing else. It must never be folded back onto the canonical
@@ -661,6 +679,11 @@ export async function requestProviderTurn(
 		intervene: input => intervene(ctx, input),
 		isSteeringInterrupt,
 		steeringInterruptSummary: STEERING_INTERRUPT_SUMMARY,
+		onCompacted: compactedMessages => {
+			// Proactive compaction during provider retry: clear and re-sync.
+			ctx.appendOnlyContext.resetSyncCursor();
+			ctx.appendOnlyContext.syncMessages(compactedMessages);
+		},
 	});
 	if (turnResult.kind === "finish") {
 		return {
@@ -674,6 +697,9 @@ export async function requestProviderTurn(
 	ctx.contextWasCompacted = turnResult.contextWasCompacted;
 	ctx.turn.response = turnResult.response;
 	ctx.turn.prefixStability = turnResult.prefixStability;
+	// Sync the canonical conversation to the append-only log after the turn.
+	// This captures the assistant response and tool results for the next turn.
+	ctx.appendOnlyContext.syncMessages(ctx.messages as AgentMessage[]);
 
 	const tokenBudget = checkBudget(
 		ctx.runBudget,
@@ -965,6 +991,9 @@ export async function manageContextBudget(
 				ctx.messages = toMessages(compacted.messages);
 				ctx.contextWasCompacted = true;
 				ctx.config.onContextCompacted?.(ctx.messages);
+				// Sync the append-only log with the compacted result.
+				ctx.appendOnlyContext.resetSyncCursor();
+				ctx.appendOnlyContext.syncMessages(compacted.messages as AgentMessage[]);
 				await ctx.emit({
 					type: "context_update",
 					tokens: compacted.tokensAfter,
@@ -1025,6 +1054,8 @@ export async function prepareNextTurn(ctx: TurnContext): Promise<PhaseOutcome> {
 			ctx.cache,
 			refreshedConfig.tools ?? [],
 		);
+		// Model/system prompt changed — invalidate the append-only context.
+		ctx.appendOnlyContext.reset();
 	}
 
 	const prepareResult = await ctx.config.hooks?.prepareNextTurn?.({

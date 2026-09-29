@@ -98,6 +98,7 @@ export interface RequestAssistantTurnInput {
 	intervene: (input: InterventionInput) => Promise<void> | void;
 	isSteeringInterrupt: (signal: AbortSignal | undefined) => boolean;
 	steeringInterruptSummary: string;
+	onCompacted: (messages: AgentMessage[]) => void;
 }
 
 /**
@@ -343,6 +344,7 @@ export async function requestAssistantTurn(
 					};
 				}
 				messages = toMessages(compacted.messages);
+				input.onCompacted(toMessages(compacted.messages) as AgentMessage[]);
 				// Stale now — it was rendered from the pre-compaction canonical
 				// array. The retry must send the compacted canonical messages.
 				presentationMessages = undefined;

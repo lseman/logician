@@ -1,6 +1,16 @@
-/** Messages, tools, hooks, and execution events shared by the core runtime. */
+/**
+ * Messages, tools, hooks, and execution events shared by the core runtime.
+ *
+ * Re-exports core types from @logician/wire for backwards compatibility.
+ */
 
 import type { RunOutcomeStatus } from "./execution-policy.ts";
+
+// Import core types from wire package
+import type { StopReason, ToolCall, ToolResult } from "@logician/wire";
+
+// Re-export for backwards compatibility (same names as wire)
+export type { StopReason, ToolCall, ToolResult } from "@logician/wire";
 
 // ── Message types ─────────────────────────────────────────────────────────
 
@@ -156,30 +166,9 @@ export function isCustomMessage(msg: AgentMessage): msg is CustomMessage {
 	return msg.role === "custom";
 }
 
-/** Why the model (or loop) ended its turn. */
-export type StopReason =
-	| "stop"
-	| "length"
-	| "tool_calls"
-	| "error"
-	| "aborted"
-	| "loop_detected";
 
-// ── Tool types ────────────────────────────────────────────────────────────
 
-export interface ToolCall {
-	id: string;
-	name: string;
-	arguments: string;
-}
 
-/** Structured tool result. */
-export interface ToolResult {
-	content: string;
-	details?: Record<string, unknown> | undefined;
-	isError?: boolean | undefined;
-	terminate?: boolean | undefined;
-}
 
 type ToolExecutionMode = "sequential" | "parallel";
 
