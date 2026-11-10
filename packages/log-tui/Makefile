@@ -11,7 +11,7 @@ build: binary
 binary:
 	@test -x "$(BUN)" || { echo "bun is required to build $(BIN)"; exit 1; }
 	@cd $(CURDIR)/../.. && $(BUN) install
-	@cd $(CURDIR)/../log-natives && $(BUN) run build
+	@cd $(CURDIR)/../log-natives && $(BUN) run build:if-needed
 	@mkdir -p dist
 	@rm -f $(TMP_BIN)
 	$(BUN) build --target=bun --compile --define 'LOGICIAN_BUILD_REVISION="$(shell git rev-parse HEAD)"' $(ENTRY) --outfile $(TMP_BIN)
