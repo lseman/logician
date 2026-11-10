@@ -15,7 +15,8 @@ import {
 	RESET,
 	visibleWidth,
 } from "../../terminal/core.ts";
-import type { ImageBudget } from "../../terminal/image-budget.ts";
+import { supportsHyperlinks } from "../../terminal/hyperlinks.ts";
+import type { ImageBudget } from "../../terminal/images/image-budget.ts";
 import { theme } from "../../terminal/theme.ts";
 import type { ScrollView } from "../scroll-view.ts";
 import { wrapText } from "./layout.ts";
@@ -28,11 +29,11 @@ import {
 	renderTool,
 	type SanitizedToolCache,
 } from "./render/tool.ts";
+import { turnContentRevision } from "./revision.ts";
 import {
 	hasStreamingChunk,
 	renderInline,
 	renderMarkdownLine,
-	revisionText,
 	stripThinkTags,
 } from "./text-utils.ts";
 
@@ -82,7 +83,7 @@ export class TranscriptDisplay implements Component, RenderCtx {
 	private assembledTurnRevisions: string[] = [];
 	/** Per-turn contentRevision (O(1) number) for fast prefix-scan comparison.
 	 * When this matches the turn's current value AND the turn object identity
-	 * matches, we can skip the expensive turnRevisionFor() call — but we still
+	 * matches, we can skip the expensive turnContentRevision() call — but we still
 	 * need to compare the stored styleRevision vs current styleRevision.
 	 * Stored alongside assembledTurnRevisions for O(1) content checks. */
 	private assembledTurnContentRevisions: number[] = [];
@@ -406,14 +407,14 @@ export class TranscriptDisplay implements Component, RenderCtx {
 
 		// Reuse the assembled prefix from the last frame up to the first turn
 		// whose identity or revision actually changed. During normal streaming
-		// only the newest turn's revision moves, so this turns an O(all turns)
-		// re-fingerprint-and-resplice into O(1) for every animation tick.
+		// only the newest turn's revision moves, so this reuses the assembled prefix rather than rebuilding its lines.
+		// Finding that prefix still scans turn metadata; it is not O(1).
 		//
 		// O(1) content check via per-turn contentRevision: the Transcript bumps
 		// this counter on every chunk mutation. We compare it against the stored
 		// contentRevision from the previous frame — a match means the Transcript
 		// has not mutated the turn's content since we last rendered, so we can
-		// skip the expensive turnRevisionFor() call entirely. We still compare
+		// skip the expensive turnContentRevision() call entirely. We still compare
 		// the style revision (spinner state, expand toggles) because those can
 		// change without content mutations.
 		//
@@ -452,7 +453,7 @@ export class TranscriptDisplay implements Component, RenderCtx {
 					// Style changed — fall through to recompute full revision
 				}
 				// Content or style changed — compute full revision
-				const revision = `${this.turnRevisionFor(turn)}::${this.turnStyleRevision(turn)}`;
+				const revision = `${turnContentRevision(turn)}::${this.turnStyleRevision(turn)}`;
 				if (
 					turn !== this.assembledTurns[firstDirty] ||
 					revision !== this.assembledTurnRevisions[firstDirty]
@@ -524,7 +525,7 @@ export class TranscriptDisplay implements Component, RenderCtx {
 			const turnStart = renderedLines.length;
 			turnStartLines.push(turnStart);
 			turnRevisions[ti] =
-				`${this.turnRevisionFor(turn)}::${this.turnStyleRevision(turn)}`;
+				`${turnContentRevision(turn)}::${this.turnStyleRevision(turn)}`;
 
 			// Per-turn cache: a turn's own lines/hitRegions are only rebuilt when
 			// its own content, width, or narrow style slice actually changes —
@@ -546,7 +547,7 @@ export class TranscriptDisplay implements Component, RenderCtx {
 		this.assembledTurnRevisions = turnRevisions;
 		// Store per-turn content revisions for O(1) prefix-scan comparison on
 		// the next frame. A matching contentRevision + turn identity means we
-		// can skip the expensive turnRevisionFor() call entirely.
+		// can skip the expensive turnContentRevision() call entirely.
 		this.assembledTurnContentRevisions = new Array(this.turns.length);
 		for (let ti = 0; ti < this.turns.length; ti++) {
 			this.assembledTurnContentRevisions[ti] =
@@ -642,54 +643,7 @@ export class TranscriptDisplay implements Component, RenderCtx {
 	 * scroll indicator, unrelated to per-turn render caching. */
 	private revisionFor(turns: Turn[]): string {
 		const turn = turns.at(-1);
-		return [turns.length, this.turnRevisionFor(turn)].join("/");
-	}
-
-	/** Content fingerprint for one turn. Turns/chunks mutate in place while
-	 * streaming, so this — not object identity — is what a cache-hit check
-	 * must compare. */
-	private turnRevisionFor(turn: Turn | undefined): string {
-		const message = turn?.assistantMessage;
-		const chunks = message?.chunks ?? [];
-		const chunkRevision = chunks
-			.map(chunk => {
-				const tool = chunk.tool;
-				const details = tool?.details;
-				const childChunks = Array.isArray(details?.childChunks)
-					? details.childChunks
-					: [];
-				const childRevision = childChunks
-					.map(child =>
-						[
-							child.seq,
-							child.type,
-							child.isComplete ? 1 : 0,
-							revisionText(child.contentText),
-							child.tool?.status ?? "",
-							revisionText(child.tool?.resultPreview),
-						].join("."),
-					)
-					.join(",");
-				return [
-					chunk.seq,
-					chunk.type,
-					chunk.isComplete ? 1 : 0,
-					revisionText(chunk.contentText),
-					revisionText(tool?.result),
-					revisionText(tool?.streamOutput),
-					revisionText(
-						typeof details?.streamTranscript === "string"
-							? details.streamTranscript
-							: undefined,
-					),
-					childRevision,
-					tool?.isComplete ? 1 : 0,
-				].join(":");
-			})
-			.join("|");
-		return [turn?.id ?? "", message?.isComplete ? 1 : 0, chunkRevision].join(
-			"/",
-		);
+		return [turns.length, turnContentRevision(turn)].join("/");
 	}
 
 	/** This turn's narrow slice of style/expand state. Global fields (theme,
@@ -714,6 +668,7 @@ export class TranscriptDisplay implements Component, RenderCtx {
 				.join(",");
 		return [
 			theme.name,
+			supportsHyperlinks() ? 1 : 0,
 			this.thinkingMode,
 			this.toolsExpanded ? 1 : 0,
 			this.maxMessageLength,
@@ -758,7 +713,7 @@ export class TranscriptDisplay implements Component, RenderCtx {
 
 	/** Look up or (re)build this turn's cached lines/hitRegions. */
 	private renderTurn(turn: Turn, width: number): TurnRenderCache {
-		const turnRevision = this.turnRevisionFor(turn);
+		const turnRevision = turnContentRevision(turn);
 		const styleRevision = this.turnStyleRevision(turn);
 		const cached = this.turnCache.get(turn);
 		if (

@@ -1,93 +1,88 @@
 #!/usr/bin/env bun
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
-import { buildReport, reportMarkdown } from "./report.ts";
-import { prepareTrialWorkspace, runTrial } from "./runner.ts";
-import { validateCorpus } from "./schema.ts";
-
-import type { EvalTrial } from "./types.ts";
-
-function load(file: string) {
-	return validateCorpus(JSON.parse(readFileSync(file, "utf8")));
-}
-
-function flagValue(rest: string[], flag: number, name: string): string {
-	const value = rest[flag + 1];
-	if (value === undefined) throw new Error(`missing value for ${name}`);
-	return value;
-}
+import { validateCorpus } from "./contracts/schema.ts";
+import { prepareTrialWorkspace, runTrial } from "./execution/runner.ts";
+import { buildReport, reportMarkdown } from "./reporting/report.ts";
 
 async function main(): Promise<void> {
 	const [command, corpusFile, ...rest] = process.argv.slice(2);
-	if (!command || !corpusFile)
+	if (!command || !corpusFile || !["run", "validate"].includes(command))
 		throw new Error(
-			"usage: logician-eval <validate|run> <corpus.json> [options]",
+			"usage: logician-eval <validate|run> <corpus.json> [--task id] [--trials N] [--workspace fixture-source] [--work-root path] [--output report.json]",
 		);
-	const corpus = load(path.resolve(corpusFile));
+	const file = path.resolve(corpusFile);
+	const corpus = validateCorpus(JSON.parse(readFileSync(file, "utf8")));
+	const flags = new Map<string, string>();
+	for (let index = 0; index < rest.length; index += 2) {
+		const flag = rest[index];
+		const value = rest[index + 1];
+		if (
+			!flag ||
+			![
+				"--workspace",
+				"--output",
+				"--task",
+				"--trials",
+				"--work-root",
+			].includes(flag)
+		)
+			throw new Error(`Unknown option: ${flag}`);
+		if (!value || value.startsWith("--"))
+			throw new Error(`missing value for ${flag}`);
+		if (flags.has(flag)) throw new Error(`duplicate option: ${flag}`);
+		flags.set(flag, value);
+	}
 	if (command === "validate") {
 		console.log(
 			`valid corpus: ${corpus.name} (${corpus.tasks.length} task(s))`,
 		);
 		return;
 	}
-	if (command !== "run") throw new Error(`unknown command: ${command}`);
-	const workspaceFlag = rest.indexOf("--workspace");
-	const outputFlag = rest.indexOf("--output");
-	const taskFlag = rest.indexOf("--task");
-	const trialsFlag = rest.indexOf("--trials");
-	const workRootFlag = rest.indexOf("--work-root");
-	const workspace = path.resolve(
-		workspaceFlag >= 0
-			? flagValue(rest, workspaceFlag, "--workspace")
-			: process.cwd(),
-	);
-	const selected =
-		taskFlag >= 0
-			? corpus.tasks.filter(task => task.id === rest[taskFlag + 1])
-			: corpus.tasks;
-	if (selected.length === 0) throw new Error("no matching tasks");
-	const trialCount = trialsFlag >= 0 ? Number(rest[trialsFlag + 1]) : 1;
-	if (!Number.isInteger(trialCount) || trialCount < 1 || trialCount > 20)
+	const selected = flags.has("--task")
+		? corpus.tasks.filter(task => task.id === flags.get("--task"))
+		: corpus.tasks;
+	if (!selected.length) throw new Error("no matching tasks");
+	const trialCount = Number(flags.get("--trials") ?? 1);
+	if (!Number.isSafeInteger(trialCount) || trialCount < 1 || trialCount > 20)
 		throw new Error("--trials must be an integer from 1 to 20");
-	const workRoot = path.resolve(
-		workRootFlag >= 0
-			? flagValue(rest, workRootFlag, "--work-root")
-			: "outputs/agent-eval-workspaces",
+	const workRoot = flags.has("--work-root")
+		? path.resolve(flags.get("--work-root") as string)
+		: mkdtempSync(path.join(tmpdir(), "logician-eval-"));
+	const output = path.resolve(
+		flags.get("--output") ?? "outputs/agent-eval-report.json",
 	);
+	const stem = output.endsWith(".json") ? output.slice(0, -5) : output;
+	const artifactDirectory = `${stem}.artifacts`;
+	mkdirSync(artifactDirectory, { recursive: true });
 	const trials = [];
 	for (const task of selected) {
+		const resolved = {
+			...task,
+			fixture: {
+				...task.fixture,
+				repository: flags.has("--workspace")
+					? path.resolve(flags.get("--workspace") as string)
+					: path.resolve(path.dirname(file), task.fixture.repository),
+			},
+		};
 		for (let index = 1; index <= trialCount; index++) {
-			const trialWorkspace =
-				workRootFlag >= 0
-					? prepareTrialWorkspace(task, workRoot, String(index))
-					: workspace;
-			trials.push(await runTrial(task, trialWorkspace));
+			const workspace = prepareTrialWorkspace(
+				resolved,
+				workRoot,
+				String(index),
+			);
+			const { agentOutput, ...trial } = await runTrial(resolved, workspace, {
+				artifactDirectory,
+			});
+			trials.push(trial);
 		}
 	}
-	const output = path.resolve(
-		outputFlag >= 0
-			? flagValue(rest, outputFlag, "--output")
-			: "outputs/agent-eval-report.json",
-	);
+	const report = buildReport(trials);
 	mkdirSync(path.dirname(output), { recursive: true });
-	const artifactRoot = output.replace(/\.json$/, ".artifacts");
-	mkdirSync(artifactRoot, { recursive: true });
-	const finalTrials: EvalTrial[] = trials.map(trial => {
-		const { agentOutput, ...rest } = trial;
-		const artifact = path.join(
-			artifactRoot,
-			`${trial.taskId}-${trial.trialId}.jsonl`,
-		);
-		writeFileSync(artifact, agentOutput ?? "", "utf8");
-		return { ...rest, trajectoryPath: artifact };
-	});
-	const report = buildReport(finalTrials);
 	writeFileSync(output, `${JSON.stringify(report, null, 2)}\n`, "utf8");
-	writeFileSync(
-		output.replace(/\.json$/, ".md"),
-		reportMarkdown(report),
-		"utf8",
-	);
+	writeFileSync(`${stem}.md`, reportMarkdown(report), "utf8");
 	console.log(
 		`wrote ${output}; pass rate ${(report.summary.passRate * 100).toFixed(1)}%`,
 	);

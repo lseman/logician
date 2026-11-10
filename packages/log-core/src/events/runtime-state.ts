@@ -1,5 +1,5 @@
-import type { RunOutcomeStatus } from "../types/execution-policy.ts";
-import type { AgentEvent, Message } from "../types/messages.ts";
+import type { RunOutcomeStatus } from "../contracts/execution-policy.ts";
+import type { AgentEvent, Message } from "../contracts/messages.ts";
 
 export type HarnessPhase = "idle" | "turn" | "compaction" | "branch_summary";
 
@@ -120,7 +120,7 @@ export function reduceRuntimeState(
 		case "agent_end":
 			return {
 				...current,
-				...(event.status && event.summary
+				...(event.status
 					? { outcome: { status: event.status, summary: event.summary } }
 					: {}),
 				lastRunDurationMs: current.startedAt

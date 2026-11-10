@@ -6,7 +6,7 @@ import {
 	DEFAULT_MAX_BYTES,
 	formatTruncationNotice,
 	truncateTail,
-} from "../shared/truncate.ts";
+} from "../utilities/truncate.ts";
 
 type FetchLike = (
 	input: string | URL | Request,

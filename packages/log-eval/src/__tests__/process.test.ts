@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { runProcess } from "../process.ts";
+import { runProcess } from "../execution/process.ts";
 
 test("retains bounded tails from noisy subprocesses", async () => {
 	const result = await runProcess(

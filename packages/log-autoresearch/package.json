@@ -6,13 +6,13 @@
 	"type": "module",
 	"main": "src/index.ts",
 	"exports": {
-		".": "./src/index.ts",
-		"./hooks": "./src/hooks.ts",
-		"./paths": "./src/paths.ts",
-		"./jsonl": "./src/jsonl.ts",
-		"./compaction": "./src/compaction.ts",
-		"./shortcuts": "./src/shortcuts.ts",
-		"./assets": "./assets/"
+		".": "./src/session.ts",
+		"./hooks": "./src/hooks/lifecycle.ts",
+		"./paths": "./src/persistence/paths.ts",
+		"./jsonl": "./src/persistence/jsonl.ts",
+		"./compaction": "./src/context/compaction.ts",
+		"./shortcuts": "./src/commands/shortcuts.ts",
+		"./assets": "./assets"
 	},
 	"scripts": {
 		"typecheck": "tsc --noEmit",

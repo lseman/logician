@@ -5,7 +5,7 @@ import {
 	INFERENCE_MODE_ORDER,
 	type InferenceMode,
 	setInferenceMode,
-} from "../app/inference-settings.ts";
+} from "../application/inference-settings.ts";
 
 function createContext() {
 	const applied: string[] = [];

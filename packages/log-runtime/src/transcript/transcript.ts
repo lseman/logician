@@ -1085,6 +1085,19 @@ export class Transcript {
 	 */
 	loadTurns(turns: Turn[]): void {
 		this.state.turns = [...turns];
+		// Restored managed revisions may exceed this instance's counter. The next
+		// mutation must advance beyond them rather than collide with a cached frame.
+		for (const turn of turns) {
+			if (
+				turn.contentRevision !== undefined &&
+				Number.isFinite(turn.contentRevision)
+			) {
+				this._contentRevision = Math.max(
+					this._contentRevision,
+					turn.contentRevision,
+				);
+			}
+		}
 		this.state.currentTurnId = null;
 		this.notify();
 	}

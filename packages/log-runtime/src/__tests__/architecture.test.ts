@@ -17,17 +17,18 @@ async function sourceFiles(root: string): Promise<string[]> {
 }
 
 async function workspacePackageRoots(workspaceRoot: string): Promise<string[]> {
-	const roots: string[] = [];
-	for (const parent of [
-		path.join(workspaceRoot, "packages"),
-		path.join(workspaceRoot, "apps"),
-	]) {
-		for (const entry of await readdir(parent, { withFileTypes: true })) {
-			if (!entry.isDirectory() || entry.name === "blocks") continue;
-			roots.push(path.join(parent, entry.name));
+	const manifest = JSON.parse(
+		await readFile(path.join(workspaceRoot, "package.json"), "utf8"),
+	) as { workspaces: string[] };
+	const roots = new Set<string>();
+	for (const pattern of manifest.workspaces) {
+		for await (const file of new Bun.Glob(`${pattern}/package.json`).scan({
+			cwd: workspaceRoot,
+		})) {
+			roots.add(path.dirname(path.resolve(workspaceRoot, file)));
 		}
 	}
-	return roots;
+	return [...roots].sort();
 }
 
 async function workspaceDependencyGraph(
@@ -104,25 +105,14 @@ describe("workspace package architecture", () => {
 		expect(missing.sort()).toEqual([]);
 	});
 
-	test("core and feature blocks do not depend on the runtime", async () => {
+	test("foundation, core, and feature packages do not depend on the runtime", async () => {
 		const workspaceRoot = path.resolve(import.meta.dir, "../../../..");
 		const graph = await workspaceDependencyGraph(workspaceRoot);
-		const blockNames = new Set<string>();
-		for (const packageRoot of await workspacePackageRoots(workspaceRoot)) {
-			if (
-				!packageRoot.includes(`${path.sep}packages${path.sep}blocks${path.sep}`)
-			) {
-				continue;
-			}
-			const manifest = JSON.parse(
-				await readFile(path.join(packageRoot, "package.json"), "utf8"),
-			) as { name: string };
-			blockNames.add(manifest.name);
-		}
 		const forbidden = [...graph.entries()]
 			.filter(
 				([name, dependencies]) =>
-					(name === "@logician/log-core" || blockNames.has(name)) &&
+					name !== "@logician/log-runtime" &&
+					name !== "@logician/log-tui" &&
 					dependencies.includes("@logician/log-runtime"),
 			)
 			.map(([name]) => name)
@@ -137,25 +127,25 @@ describe("workspace package architecture", () => {
  */
 const TOP_LEVEL_MODULES = [
 	"adapters",
-	"agent",
-	"capabilities",
-	"config",
+	"application",
+	"configuration",
 	"context",
 	"diagnostics",
 	"events",
+	"features",
+	"persistence",
 	"resources",
-	"session",
-	"shared",
 	"tools",
 	"transcript",
 	"trust",
+	"utilities",
 ];
 
 function moduleOf(relative: string): string | undefined {
 	const parts = relative.split(path.sep);
 	if (parts.length === 1) return undefined; // public entry-point files
 	if (
-		(parts[0] === "capabilities" || parts[0] === "adapters") &&
+		(parts[0] === "features" || parts[0] === "adapters") &&
 		parts.length > 2
 	) {
 		return `${parts[0]}/${parts[1]}`;
@@ -218,7 +208,14 @@ describe("runtime source layout", () => {
 		const missing: string[] = [];
 		for (const [name, target] of Object.entries(manifest.exports ?? {})) {
 			try {
-				await readFile(path.resolve(packageRoot, target));
+				if (target.includes("*")) {
+					const matches = await Array.fromAsync(
+						new Bun.Glob(target).scan({ cwd: packageRoot }),
+					);
+					if (matches.length === 0) missing.push(`${name} -> ${target}`);
+				} else {
+					await readFile(path.resolve(packageRoot, target));
+				}
 			} catch {
 				missing.push(`${name} -> ${target}`);
 			}

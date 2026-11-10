@@ -2,26 +2,31 @@
 // Ported from repos/pi's terminal-image.ts capability detection, stripped down
 // to the hyperlink-only subset (no image-protocol/cell-dimension concerns).
 
-import { execSync } from "node:child_process";
+import { execFile } from "node:child_process";
 
 /**
  * Checks whether the attached tmux client forwards OSC 8 hyperlinks to the
  * outer terminal. tmux only re-emits them when its `client_termfeatures` lists
  * `hyperlinks`, and strips them otherwise. On any error, falls back to `false`.
  */
-function probeTmuxHyperlinks(): boolean {
-	try {
-		const termfeatures = execSync(
-			"tmux display-message -p '#{client_termfeatures}'",
-			{ encoding: "utf8", timeout: 250, stdio: ["ignore", "pipe", "ignore"] },
+function probeTmuxHyperlinks(): Promise<boolean> {
+	return new Promise(resolve => {
+		execFile(
+			"tmux",
+			["display-message", "-p", "#{client_termfeatures}"],
+			{
+				encoding: "utf8",
+				timeout: 250,
+				maxBuffer: 4096,
+				killSignal: "SIGKILL",
+			},
+			(error, stdout) =>
+				resolve(
+					!error &&
+						stdout.split(",").some(feature => feature.trim() === "hyperlinks"),
+				),
 		);
-		return termfeatures
-			.split(",")
-			.map(feature => feature.trim())
-			.includes("hyperlinks");
-	} catch {
-		return false;
-	}
+	});
 }
 
 /**
@@ -31,15 +36,24 @@ function probeTmuxHyperlinks(): boolean {
  * disappears from the output entirely) on terminals that don't support it, so
  * being wrong in the "supports it" direction is worse than in the other.
  */
-function detectHyperlinkSupport(
-	tmuxForwardsHyperlink: () => boolean = probeTmuxHyperlinks,
-): boolean {
+function detectHyperlinkSupport(): boolean {
 	const termProgram = process.env.TERM_PROGRAM?.toLowerCase() || "";
 	const term = process.env.TERM?.toLowerCase() || "";
 
 	// tmux only forwards OSC 8 when its client_termfeatures says so.
 	if (process.env.TMUX || term.startsWith("tmux")) {
-		return tmuxForwardsHyperlink();
+		void probeTmuxHyperlinks().then(supported => {
+			if (!supported) return;
+			cachedSupport = true;
+			for (const listener of listeners) {
+				try {
+					listener();
+				} catch {
+					/* Capability refresh must not interrupt terminal output. */
+				}
+			}
+		});
+		return false;
 	}
 
 	// screen does not forward OSC 8 hyperlinks.
@@ -69,6 +83,7 @@ function detectHyperlinkSupport(
 }
 
 let cachedSupport: boolean | null = null;
+const listeners = new Set<() => void>();
 
 /** Cached hyperlink-support check — env vars don't change mid-session. */
 export function supportsHyperlinks(): boolean {
@@ -76,9 +91,13 @@ export function supportsHyperlinks(): boolean {
 	return cachedSupport;
 }
 
-/** Test-only: clears the cached capability check. */
-function _resetHyperlinkSupportCache(): void {
-	cachedSupport = null;
+/** Subscribe before rendering; pending tmux detection never blocks the first frame. */
+export function onHyperlinkSupportChange(listener: () => void): () => void {
+	listeners.add(listener);
+	supportsHyperlinks();
+	return () => {
+		listeners.delete(listener);
+	};
 }
 
 /**

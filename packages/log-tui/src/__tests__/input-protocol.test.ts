@@ -4,7 +4,7 @@ import {
 	parseSgrMouseInput,
 	splitNavigationBatch,
 	TerminalInputBuffer,
-} from "../terminal/input-protocol.ts";
+} from "../terminal/input/protocol.ts";
 
 test("extended arrow reports normalize presses and repeats with lock state", () => {
 	for (const direction of ["A", "B", "C", "D"]) {

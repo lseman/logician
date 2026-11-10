@@ -6,7 +6,7 @@ import { test } from "node:test";
 import {
 	buildEohCompactionSummary,
 	eohSummaryPathsFor,
-} from "../src/compaction.ts";
+} from "../src/compaction/summary.ts";
 
 test("buildEohCompactionSummary includes header", async () => {
 	const tmpDir = await mkdtemp(path.join(os.tmpdir(), "logician-eoh-test-"));

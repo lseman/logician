@@ -45,23 +45,25 @@ The foundation layer. Handles:
 - Hook system
 - Tool registry and execution
 
-Inside the package, source is one flat folder per feature module, each
-assigned a layer. A module imports (at runtime) only from its own layer or
+Context compaction lives in the foundation package `log-compaction`, which
+depends on shared contracts and native engines rather than on `log-core`.
+
+Inside the package, top-level modules declare dependency layers; nested
+folders group execution phases, session coordination, and provider handling. A module imports (at runtime) only from its own layer or
 below; `src/__tests__/architecture-boundaries.test.ts` enforces this, and
 every new top-level folder must declare its layer there.
 
 ```text
-0  types/ lifecycle/ events/         vocabulary, cancellation, event journal + runtime state
-1  tools/ config/ evaluation/        tool registry/permissions, settings + model caps, trajectories
-2  provider/                         LLM backend, adapters, message helpers, tokenizer
-3  session/ guards/ ttsr/ policy/    journal + checkpoints, loop/output guards, stream rules,
+0  contracts/ lifecycle/ events/         vocabulary, cancellation, event journal + runtime state
+1  tools/ configuration/ evaluation/        tool registry/permissions, settings + model caps, trajectories
+2  providers/                         LLM backend, adapters, message helpers, tokenizer
+3  persistence/ guards/ rules/ policy/    journal + checkpoints, loop/output guards, stream rules,
    context/                          run policy and budgets, adaptive context
-4  compaction/                       context-window compaction
-5  loop/ hooks/ extensions/          the agent loop + tool batches, hook bus, extension runner
-6  harness/                          AgentSession: the stateful owner of a running agent
+5  execution/ hooks/ extensions/          the agent loop + tool batches, hook bus, extension runner
+6  agent/                          AgentSession: the stateful owner of a running agent
 ```
 
-`types/` holds pure vocabulary (`TaskLedger`, `RunBudgetLimits`,
+`contracts/` holds pure vocabulary (`TaskLedger`, `RunBudgetLimits`,
 `AcceptanceConfig`, and similar) with no behavior, so every layer can share
 one definition without a circular dependency. Product composition — wiring
 log-core into a running agent — lives in `log-runtime`, not inside log-core
@@ -89,28 +91,28 @@ than depending on runtime internals.
 ### log-runtime
 
 Composes log-core into a running agent and hosts every optional product
-capability. Source is one folder per module; the module import graph is kept
+capability. Source groups application services, optional features, and adapters; the module import graph is kept
 acyclic by `src/__tests__/architecture.test.ts`, which also pins the set of
 top-level folders:
 
 ```text
-agent/         AgentRuntime facade (agent-runtime.ts), session runner, TTSR coordinator,
-               application services (application/) and runtime support (support/)
-capabilities/  one folder per optional capability (see below)
+application/   AgentRuntime facade (agent-runtime.ts), session runner, TTSR coordinator,
+               application services (services/) and runtime support (support/)
+features/  one folder per optional capability (see below)
 tools/         the built-in tool set; builtin-blocks.ts assembles tools from capabilities
 resources/     internal-URL router and protocols (cfg://, rule://, skill://, memory://, ssh://, …)
-config/        settings schema registry, config loading/validation, env overrides, provenance
+configuration/ settings schema registry, config loading/validation, env overrides, provenance
 context/       system prompt, @file mentions, context inspection and learning store
 events/        runtime event bus and agent-event mapping
 transcript/    transcript model and selectors for clients
-session/       TUI-facing session service
+persistence/   TUI-facing session service
 trust/         project trust store and checks
 diagnostics/   doctor and native-addon diagnostics
 adapters/      Claude Code plugin compatibility
-shared/        package-wide utilities (paths, JSON, shell, truncation, diffs, native addon)
+utilities/     package-wide utilities (paths, JSON, shell, truncation, diffs, native addon)
 ```
 
-Capabilities under `capabilities/`:
+Capabilities under `features/`:
 - `reasoning/` — ToT, SSR, Reflexion, Best-of-N, Self-Consistency, Auto-CoT,
   In-Context CoT, GoT, plus a shared base and registry
 - `delegation/` — subagent spawning and definitions
@@ -122,7 +124,7 @@ Capabilities under `capabilities/`:
   `extensions/`, `repository-map/`, `prompts/`, `commands/`, `hub/`, `eval/`,
   `browser/`, `sdk/` — the remaining capability seams
 
-`agent/` is the orchestration layer on top. `AgentRuntime` remains the stable
+`application/` is the orchestration layer on top. `AgentRuntime` remains the stable
 client-facing facade, while application modules behind it own distinct state
 transitions:
 
@@ -140,6 +142,25 @@ AgentRuntime (compatibility facade)
 These seams keep orchestration policy out of the presentation layer and avoid
 making the facade the owner of every subsystem. Tests exercise each module
 through the same interface used by `AgentRuntime`.
+
+### Source navigation
+
+The source layout separates coordination from execution and storage:
+
+| Package | Main responsibilities |
+| --- | --- |
+| `log-core` | `agent/` owns interactive sessions; `execution/phases/` runs turns; `execution/provider/` handles model responses; `persistence/` stores conversations. |
+| `log-runtime` | `application/services/` composes the product; `features/` contains optional capabilities; Claude hooks, plugin files, and validation live under separate adapter folders. |
+| `log-tui` | `cli/` isolates bootstrap, trust prompting, and lazily loaded commands; `application/controllers/`, `application/sessions/`, and `application/goals/` coordinate the UI; terminal image and input protocols have separate folders. |
+| `log-compaction` | `engine/` separates token estimates, cuts, summaries, trimming, and compaction; `context/` handles serialization and checkpoints. |
+| `log-snapcompact` | `text/`, `rendering/`, and `archive/` separate text preparation, PNG generation, and archive layout. |
+| `log-autoresearch`, `log-eoh` | `session.ts` owns session state; experiments/evolution, persistence, dashboards, and compaction have their own modules. |
+| `log-rag` | Ingestion, model adapters, retrieval, storage, text processing, and evaluation have separate folders. |
+| `log-eval` | `contracts/`, `execution/`, and `reporting/` separate input definitions, evaluation runs, and output. |
+
+Package entry points remain facades. Explicit package export names stay stable;
+source imports and export targets follow the new locations. Architecture tests
+check the core layers and runtime module graph.
 
 ### log-eoh
 

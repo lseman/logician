@@ -3,11 +3,11 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ToolResult } from "@logician/log-core";
-import type { McpClient } from "../../capabilities/mcp/client.ts";
+import type { McpClient } from "../../features/mcp/client.ts";
 import {
 	McpServerRegistry,
 	setMcpRegistryInstance,
-} from "../../capabilities/mcp/mcp-server-registry.ts";
+} from "../../features/mcp/mcp-server-registry.ts";
 import { ArtifactRegistry } from "../../resources/artifact-manager.ts";
 import { ConflictProtocolHandler } from "../../resources/conflict-protocol.ts";
 import { IssueProtocolHandler } from "../../resources/issue-protocol.ts";
@@ -15,9 +15,9 @@ import { LocalProtocolHandler } from "../../resources/local-protocol.ts";
 import { MemoryProtocolHandler } from "../../resources/memory-protocol.ts";
 import { PrProtocolHandler } from "../../resources/pr-protocol.ts";
 import { InternalUrlRouter } from "../../resources/router.ts";
-import { hasBeenRead } from "../../shared/read-tracker.ts";
 import { createReadTool } from "../../tools/read-file.ts";
 import { createWriteTool } from "../../tools/write-file.ts";
+import { hasBeenRead } from "../../utilities/read-tracker.ts";
 
 const dirs: string[] = [];
 afterEach(() => {

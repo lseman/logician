@@ -7,7 +7,7 @@ import {
 	autoresearchShortcutsConfigPath,
 	DEFAULT_FULLSCREEN_DASHBOARD_SHORTCUT,
 	resolveAutoresearchShortcuts,
-} from "../src/shortcuts.ts";
+} from "../src/commands/shortcuts.ts";
 
 test("autoresearch shortcuts default to the documented bindings when config is absent", async () => {
 	const agentDir = await mkdtemp(join(tmpdir(), "pi-autoresearch-test-"));

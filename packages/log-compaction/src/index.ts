@@ -5,24 +5,28 @@
  * tracking, summarization, and serialization of compacted content.
  */
 
+export {
+	checkpointObjectiveFromMessages,
+	resetToRunCheckpoint,
+	retainCheckpointObjective,
+} from "./context/checkpoint.ts";
 export type {
 	CompactionMode,
 	CompactionSettings,
 	CompactionSummarizer,
 	CompactToFitResult,
-} from "./engine.ts";
+} from "./engine/index.ts";
 export {
 	compactToFit,
 	microCompactCompactableMessages,
 	pruneHistoricalToolOutputs,
 	shakeCompaction,
-} from "./engine.ts";
-export type { CompactionOutcome } from "./orchestration.ts";
+} from "./engine/index.ts";
+export type { CompactionOutcome } from "./orchestration/session-compaction.ts";
 export {
 	runCompaction,
 	shouldAutoCompact,
-} from "./orchestration.ts";
-export { resetToRunCheckpoint } from "./run-checkpoint.ts";
+} from "./orchestration/session-compaction.ts";
 export type { FrameConfig } from "./snapcompact.ts";
 export {
 	compact as snapcompactCompact,

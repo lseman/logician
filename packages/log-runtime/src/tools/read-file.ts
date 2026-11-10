@@ -1,13 +1,13 @@
 // Generic text-resource reader for files, directories, and internal URLs.
 import type { Tool } from "@logician/log-core";
 import { InternalUrlRouter } from "../resources/router.ts";
-import { parseConflictBlocks } from "../shared/conflict-resolution.ts";
-import { recordRead } from "../shared/read-tracker.ts";
+import { parseConflictBlocks } from "../utilities/conflict-resolution.ts";
+import { recordRead } from "../utilities/read-tracker.ts";
 import {
 	DEFAULT_MAX_BYTES,
 	DEFAULT_MAX_LINES,
 	formatSize,
-} from "../shared/truncate.ts";
+} from "../utilities/truncate.ts";
 import {
 	formatResourceRead,
 	type ReadPage,

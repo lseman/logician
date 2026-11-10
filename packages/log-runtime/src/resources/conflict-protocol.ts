@@ -14,17 +14,17 @@
 // recognizes two-way markers (<<<<<<< / ======= / >>>>>>>), not diff3's
 // ||||||| base section, so no real base content is ever available.
 
-import { atomicWriteFile } from "../shared/atomic-write.ts";
+import { atomicWriteFile } from "../utilities/atomic-write.ts";
 import {
 	getConflictBlocks,
 	resolveConflictsInFile,
-} from "../shared/conflict-resolution.ts";
-import { ensureInsideCwd, resolvePath } from "../shared/path-utils.ts";
+} from "../utilities/conflict-resolution.ts";
+import { ensureInsideCwd, resolvePath } from "../utilities/path-utils.ts";
 import {
 	hasBeenRead,
 	isStaleSinceRead,
 	refreshAfterWrite,
-} from "../shared/read-tracker.ts";
+} from "../utilities/read-tracker.ts";
 import type {
 	InternalResource,
 	InternalUrl,

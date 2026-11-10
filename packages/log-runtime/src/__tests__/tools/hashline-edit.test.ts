@@ -9,7 +9,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ToolContext, ToolResult } from "@logician/log-core";
-import { createPostEditDiagnosticHooks } from "../../capabilities/lsp/post-edit-diagnostics.ts";
+import { createPostEditDiagnosticHooks } from "../../features/lsp/post-edit-diagnostics.ts";
 import { edit } from "../../tools/edit-file.ts";
 import { read as readTool } from "../../tools/read-file.ts";
 

@@ -2,7 +2,7 @@ import type {
 	ThinkingDisplayStyle,
 	ToolExecution,
 } from "@logician/log-runtime/sessions";
-import type { ImageBudget } from "../../../terminal/image-budget.ts";
+import type { ImageBudget } from "../../../terminal/images/image-budget.ts";
 
 export interface SanitizedStringCache {
 	raw?: string;

@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import { loadNative } from "../shared/native-addon.ts";
+import { loadNative } from "../utilities/native-addon.ts";
 
 const require = createRequire(import.meta.url);
 const exportsByCapability = {

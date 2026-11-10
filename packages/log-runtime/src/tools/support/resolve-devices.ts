@@ -10,7 +10,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { Tool } from "@logician/log-core";
-import { atomicWriteFile } from "../../shared/atomic-write.js";
+import { atomicWriteFile } from "../../utilities/atomic-write.ts";
 import type { EditStore } from "./edit-store.js";
 import { clearStagedEdit, getStagedEdit } from "./staged-edits.js";
 

@@ -13,6 +13,8 @@ export type TurnPhase =
 
 export interface TurnState {
 	phase: TurnPhase;
+	pendingQuestionId?: string;
+	pendingPermissionId?: string;
 	turnId?: string;
 	runningTools: number;
 	runningToolIds: readonly string[];
@@ -124,9 +126,45 @@ export function reduceTurnState(
 			};
 		}
 		case "permission_request":
-			return { ...state, phase: "approval" };
+			return {
+				...state,
+				phase: "approval",
+				pendingPermissionId: event.toolCallId,
+			};
+		case "permission_cancelled":
+			if (state.pendingPermissionId !== event.toolCallId) return state;
+			return {
+				...state,
+				pendingPermissionId: undefined,
+				phase:
+					state.phase === "approval"
+						? state.runningTools > 0
+							? "tool"
+							: state.turnId
+								? "thinking"
+								: "idle"
+						: state.phase,
+			};
 		case "question_request":
-			return { ...state, phase: "waiting" };
+			return {
+				...state,
+				phase: "waiting",
+				pendingQuestionId: event.questionId,
+			};
+		case "question_cancelled":
+			if (state.pendingQuestionId !== event.questionId) return state;
+			return {
+				...state,
+				pendingQuestionId: undefined,
+				phase:
+					state.phase === "waiting"
+						? state.runningTools > 0
+							? "tool"
+							: state.turnId
+								? "thinking"
+								: "idle"
+						: state.phase,
+			};
 		case "turn_end":
 			return {
 				...state,

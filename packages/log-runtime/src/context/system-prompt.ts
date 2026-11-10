@@ -6,7 +6,6 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Tool } from "@logician/log-core";
 import { loadContextFiles } from "./files/loader.ts";
-import { SYSTEM_PROMPT_TEMPLATE } from "./system-prompt-embed.ts";
 import { composer } from "./system-prompts/composer.ts";
 
 // ============================================================================
@@ -112,10 +111,42 @@ function buildWebWorkflow(hasSearch: boolean, hasFetch: boolean): string[] {
 	return lines;
 }
 
+function buildToolPolicy(tools: Tool[]): string {
+	const available = new Set(tools.map(tool => tool.name));
+	const guidance: Array<[string, string]> = [
+		["edit", "Use edit for targeted changes to existing text."],
+		[
+			"write",
+			"Use write to create files or replace their contents; read existing files before overwriting.",
+		],
+		["grep", "Use grep for content search with its advertised arguments."],
+		["glob", "Use glob to locate files by path pattern."],
+		[
+			"lsp",
+			"Use lsp for definitions, references, and supported code actions when a language server is available.",
+		],
+		[
+			"ast_edit",
+			"Use ast_edit for syntax-aware transformations when appropriate.",
+		],
+	];
+	return guidance
+		.filter(([name]) => available.has(name))
+		.map(([, text]) => `- ${text}`)
+		.join("\n");
+}
+
 function buildMcpWorkflow(tools: Tool[]): string[] {
 	const mcpTools = tools.filter(tool => tool.label?.startsWith("MCP:"));
 	if (mcpTools.length === 0) return [];
 
+	if (mcpTools.length > 20)
+		return [
+			"",
+			"MCP-first tool workflow:",
+			`- ${mcpTools.length} MCP tools are connected. Discover relevant capabilities with search_tools (query, optional limit) before invoking them.`,
+			"- Prefer the specialized connected tool when it covers the task. Unrelated schemas stay deferred; discovery does not bypass permissions.",
+		];
 	const toolNames = mcpTools.map(tool => tool.name);
 	const matchesCapability = (tool: Tool, pattern: RegExp): boolean =>
 		pattern.test(`${tool.name} ${tool.label ?? ""} ${tool.description ?? ""}`);
@@ -180,10 +211,10 @@ function buildMcpWorkflow(tools: Tool[]): string[] {
 // ============================================================================
 
 /**
- * Builds the static, immutable system prompt prefix from system-prompt.md template.
+ * Builds the static system prompt prefix from the bundled Markdown modules.
  * Substitutes dynamic sections (tools, MCP workflow, web workflow) and appends
  * project context files, skills, and custom overrides.
- * Guarantees 100% prompt cache prefix hits across multi-turn sessions.
+ * Remains deterministic for unchanged inputs; provider cache reuse is not guaranteed.
  */
 
 export function buildStaticSystemPromptPrefix(
@@ -239,11 +270,13 @@ export function buildStaticSystemPromptPrefix(
 		}).assembleWithTemplate({
 			mcpWorkflow: mcpWorkflow.join("\n"),
 			webSection,
+			toolPolicy: buildToolPolicy(tools),
 		});
 	} else {
-		prompt = SYSTEM_PROMPT_TEMPLATE;
+		prompt = composer().assemble();
 		prompt = prompt.replace("{mcpWorkflow}", mcpWorkflow.join("\n"));
 		prompt = prompt.replace("{webSection}", webSection);
+		prompt = prompt.replace("{toolPolicy}", buildToolPolicy(tools));
 	}
 
 	// Custom prompt overrides everything
@@ -252,6 +285,7 @@ export function buildStaticSystemPromptPrefix(
 	if (resolvedCustomPrompt) {
 		prompt = resolvedCustomPrompt;
 	}
+	prompt = prompt.trimEnd();
 	if (resolvedAppendSystemPrompt) {
 		prompt += `\n\n${resolvedAppendSystemPrompt}`;
 	}

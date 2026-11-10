@@ -5,7 +5,7 @@ import {
 	rankPopulation,
 	selectNextGeneration,
 	selectParents,
-} from "../src/population.ts";
+} from "../src/evolution/population.ts";
 
 function makeHeuristic(id, fitness) {
 	return {

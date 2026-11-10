@@ -4,7 +4,7 @@
 // of shelling out to fd/rg; returns a plain array capped at a small limit
 // since callers filter client-side.
 
-import { loadNative } from "../shared/native-addon.ts";
+import { loadNative } from "../utilities/native-addon.ts";
 
 const DEFAULT_LIMIT = 5000;
 

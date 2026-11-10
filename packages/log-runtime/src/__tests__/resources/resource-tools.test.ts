@@ -13,18 +13,21 @@ import path from "node:path";
 import { promisify } from "node:util";
 import type { Tool, ToolResult } from "@logician/log-core";
 import { ToolRegistry } from "@logician/log-core";
-import { ToolRouter } from "../../agent/support/tool-router.ts";
+import { ToolRouter } from "../../application/support/tool-router.ts";
 import { ArtifactRegistry } from "../../resources/artifact-manager.ts";
 import { LocalProtocolHandler } from "../../resources/local-protocol.ts";
 import { LogProtocolHandler } from "../../resources/log-protocol.ts";
 import { InternalUrlRouter } from "../../resources/router.ts";
 import { SkillProtocolHandler } from "../../resources/skill-protocol.ts";
-import { hasBeenRead } from "../../shared/read-tracker.ts";
-import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES } from "../../shared/truncate.ts";
 import { createDefaultTools } from "../../tools/default-tools.ts";
 import { createReadTool } from "../../tools/read-file.ts";
 import { XdDeviceRegistry } from "../../tools/support/xd-device-registry.ts";
 import { createWriteTool } from "../../tools/write-file.ts";
+import { hasBeenRead } from "../../utilities/read-tracker.ts";
+import {
+	DEFAULT_MAX_BYTES,
+	DEFAULT_MAX_LINES,
+} from "../../utilities/truncate.ts";
 
 const dirs: string[] = [];
 afterEach(() => {

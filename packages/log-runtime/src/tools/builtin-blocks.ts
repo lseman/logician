@@ -7,15 +7,15 @@ import type {
 	LLMBackend,
 	Tool,
 } from "@logician/log-core";
-import { ask } from "../capabilities/ask/index.ts";
+import { ask } from "../features/ask/index.ts";
 import {
 	createSpawnAgentsTool,
 	createSpawnAgentTool,
 	createSubagentConcurrencyLimiter,
 	type SpawnAgentDeps,
-} from "../capabilities/delegation/definitions.ts";
-import { rag_tools } from "../capabilities/rag/index.ts";
-import { todo_tool } from "../capabilities/tasks/todo.ts";
+} from "../features/delegation/definitions.ts";
+import { rag_tools } from "../features/rag/index.ts";
+import { todo_tool } from "../features/tasks/todo.ts";
 
 interface BuiltinToolsOptions {
 	todoEnabled?: boolean;
@@ -25,7 +25,7 @@ export interface SubagentToolDeps {
 	config: () => AgentConfig;
 	backend: LLMBackend;
 	cwd: string;
-	agents: () => import("../capabilities/delegation/definitions.ts").AgentDefinition[];
+	agents: () => import("../features/delegation/definitions.ts").AgentDefinition[];
 	emit: (event: AgentEvent) => void;
 	/** Max concurrent subagent executions (default: 4). */
 	maxParallelAgents?: number;

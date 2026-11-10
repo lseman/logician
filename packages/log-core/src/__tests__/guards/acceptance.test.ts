@@ -1,11 +1,11 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
+import type { AcceptanceConfig } from "../../contracts/acceptance.ts";
 import {
 	resolveEffectiveAcceptance,
 	shouldRunAcceptanceFinalization,
 	validateAcceptanceInput,
 } from "../../guards/acceptance-contract.ts";
-import type { AcceptanceConfig } from "../../types/acceptance.ts";
 
 // ── resolveEffectiveAcceptance ──────────────────────────────────────────────
 

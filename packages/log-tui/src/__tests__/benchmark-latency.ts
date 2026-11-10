@@ -1,111 +1,51 @@
 #!/usr/bin/env tsx
-// Cold-start latency benchmark for the TUI
+// Fresh-process CLI startup. This measures doctor output, not the first TUI frame.
+// Run: bun packages/log-tui/src/__tests__/benchmark-latency.ts [--binary /path/to/logician]
 import { spawnSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const __filename = fileURLToPath(import.meta.url);
-const benchmarkDir = dirname(__filename);
-const srcDir = join(benchmarkDir, "..");
-const appRoot = join(benchmarkDir, "..", "..");
-const repoRoot = join(appRoot, "..", "..");
-
-function countFiles(dir: string): {
-	files: number;
-	totalLines: number;
-	maxFile: string;
-	biggestSize: number;
-} {
-	let files = 0,
-		lines = 0,
-		biggest = "",
-		biggestSize = 0;
-	function walk(p: string) {
-		for (const entry of readdirSync(p, { withFileTypes: true })) {
-			const path = join(p, entry.name);
-			if (entry.isDirectory()) {
-				if (!entry.name.startsWith("__")) walk(path);
-			} else if (
-				entry.name.endsWith(".ts") &&
-				!entry.name.endsWith(".test.ts")
-			) {
-				files++;
-				const content = readFileSync(path, "utf-8");
-				const cLines = content.split("\n").length;
-				lines += cLines;
-				const bytes = Buffer.byteLength(content);
-				if (bytes > biggestSize) {
-					biggestSize = bytes;
-					biggest = path;
-				}
-			}
-		}
-	}
-	walk(dir);
-	return { files, totalLines: lines, maxFile: biggest, biggestSize };
-}
-
-const info = countFiles(srcDir);
-
-console.log(`=== TUI Latency Benchmark ===`);
-console.log(`Source stats:`);
-console.log(`  TS files (excl tests): ${info.files}`);
-console.log(`  Total source lines:    ~${info.totalLines.toLocaleString()}`);
-console.log(
-	`  Largest file:          ${(info.maxFile || "").split("/").pop()} (${info.biggestSize} bytes)`,
-);
-
-// Run cold-start benchmark via tsx
-console.log(`\n--- Cold Start Benchmarks ---`);
-
-const results = [
-	{
-		label: "tsx parse index.ts only",
-		command: "npx",
-		args: [
-			"tsx",
-			"--eval",
-			'import("./packages/log-tui/src/index.js").catch(() => {})',
-		],
+const repoRoot = fileURLToPath(new URL("../../../..", import.meta.url));
+const binaryIndex = process.argv.indexOf("--binary");
+const binary = binaryIndex >= 0 ? process.argv[binaryIndex + 1] : undefined;
+if (binaryIndex >= 0 && !binary)
+	throw new Error("--binary requires an executable path");
+const executable = binary ? resolve(binary) : "bun";
+const args = binary
+	? ["--doctor", "--json"]
+	: ["packages/log-tui/src/index.ts", "--doctor", "--json"];
+const samples: number[] = [];
+for (let i = 0; i < 8; i++) {
+	const start = performance.now();
+	const result = spawnSync(executable, args, {
 		cwd: repoRoot,
-	},
-];
-
-for (const r of results) {
-	const start = Date.now();
-	const result = spawnSync(r.command, r.args, {
-		cwd: r.cwd,
-		timeout: 30000,
-		env: { ...process.env, FORCE_COLOR: "0" },
+		encoding: "utf8",
+		timeout: 30_000,
 	});
-	const elapsed = Date.now() - start;
-	console.log(
-		`  ${r.label.padEnd(40)} ${elapsed} ms${result.error ? ` (${result.error.message})` : ""}`,
-	);
+	if (result.error) throw result.error;
+	if (result.signal) throw new Error(`Doctor terminated by ${result.signal}`);
+	// Exit 1 is a valid diagnostics result; malformed output is a broken benchmark.
+	if (result.status !== 0 && result.status !== 1)
+		throw new Error(`Doctor exited ${result.status}`);
+	const report = JSON.parse(result.stdout);
+	if (!report.installation || !report.workspace)
+		throw new Error("Doctor omitted its report");
+	if (i > 0) samples.push(performance.now() - start);
 }
-
-// Run the compiled binary
-console.log(`\n--- Binary Benchmarks ---`);
-
-const binResults = [
-	{
-		label: "Binary: --doctor",
-		command: join(appRoot, "dist", "logician"),
-		args: ["--doctor"],
-	},
-];
-
-for (const r of binResults) {
-	const start = Date.now();
-	const result = spawnSync(r.command, r.args, {
-		timeout: 30000,
-		env: { ...process.env, LOGICIAN_TRUST: "always" },
-	});
-	const elapsed = Date.now() - start;
-	console.log(
-		`  ${r.label.padEnd(40)} ${elapsed} ms${result.error ? ` (${result.error.message})` : ""}`,
-	);
-}
-
-console.log("\nDone.");
+samples.sort((a, b) => a - b);
+console.log(
+	JSON.stringify(
+		{
+			runtime: process.versions.bun
+				? `Bun ${process.versions.bun}`
+				: process.version,
+			executable,
+			mode: "fresh child processes; one warmup and seven measured samples; doctor JSON output",
+			samplesMs: samples,
+			medianMs: samples[3],
+			p95Ms: samples[6],
+		},
+		null,
+		2,
+	),
+);

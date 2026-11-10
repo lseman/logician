@@ -3,16 +3,15 @@
 // ── Keystroke Latency vs. Transcript Size Benchmark ────────────────────────
 // Reproduces the reported symptom: once a lot of text has accumulated in the
 // TUI transcript, typing in the input bar starts to feel laggy. This
-// isolates exactly one thing — the cost of a single keystroke, end to end —
+// isolates synchronous input handling, layout, and a simulated row diff —
 // and sweeps it across increasing transcript sizes to show whether/how
 // latency scales with backlog size.
 //
-// "End to end" here means the same path a real keypress takes
+// This simulation approximates part of the path a real keypress takes
 // (packages/log-tui/src/terminal/core.ts):
-//   stdin data -> handleInput() -> InputBar.handleInput() (mutates state)
-//   -> requestRender() -> doRender() -> renderLayoutFrame() (Flex + ScrollView
-//      + TranscriptDisplay layout/render) -> _commitFrame() (cell-level diff
-//      against the previous frame + escape-sequence generation)
+//   InputBar.handleInput() -> renderLayoutFrame() -> a synthetic row diff.
+// It excludes stdin delivery, frame scheduling, terminal writes, and the real
+// cell diff implementation, so it is not end-to-end terminal latency.
 //
 // TranscriptDisplay is unbounded by default (maxTurns/maxRenderedLines
 // default to Infinity — app/tui.ts only passes an explicit cap through when
@@ -243,7 +242,7 @@ function commitFrameDiffCost(
 	return changes;
 }
 
-// ── One simulated keystroke: the real end-to-end path ──────────────────────
+// ── One simulated keystroke: synchronous input/layout/diff ──────────────────────
 
 function simulateKeystroke(
 	inputBar: InputBar,

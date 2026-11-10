@@ -12,9 +12,9 @@ import * as path from "node:path";
 import {
 	type AtomicWriteOptions,
 	atomicWriteFile,
-} from "../../shared/atomic-write.js";
-import { generateEditDiffs } from "../../shared/diff-utils.js";
-import { ensureInsideCwd } from "../../shared/path-utils.js";
+} from "../../utilities/atomic-write.ts";
+import { generateEditDiffs } from "../../utilities/diff-utils.ts";
+import { ensureInsideCwd } from "../../utilities/path-utils.ts";
 import type { EditStore } from "../support/edit-store.js";
 
 // ── Core types ────────────────────────────────────────────────────────────────

@@ -9,36 +9,48 @@ import { type ThemeColor, theme } from "../../terminal/theme.ts";
 // Keys are the fixed 256-color codes emitted by DARK_SHEET in
 // log-runtime's syntax-highlighter.ts — keep the two in sync.
 const syntaxColors: Record<string, ThemeColor> = {
-	141: "jsonKeyword", // keyword
-	114: "jsonString", // string
-	245: "dim", // comment, doctype, meta, shebang — quieter than punctuation
-	179: "jsonNumber", // number, attribute, symbol
-	111: "jsonKey", // function, property, title, link
-	81: "accent", // class name, type, section
-	220: "text", // built_in, params — plain, not number-colored
-	203: "jsonKeyword", // literal (true/false/null), deletion — reads as a constant, not an error
-	244: "muted", // punctuation — stays legible, distinct from dimmer comments
-	147: "jsonPunctuation", // operator, template expression — structural, not keyword-weight
-	208: "jsonNumber", // regex, subst
+	141: "syntaxKeyword",
+	114: "syntaxString",
+	245: "syntaxComment",
+	179: "syntaxNumber",
+	111: "syntaxFunction",
+	81: "syntaxType",
+	220: "syntaxType",
+	250: "mdCodeBlock",
+	180: "syntaxConstant",
+	215: "syntaxAttribute",
+	244: "syntaxPunctuation",
+	147: "syntaxOperator",
+	208: "syntaxNumber",
+	120: "diffAdded",
+	196: "diffRemoved",
 };
+
+// biome-ignore lint/suspicious/noControlCharactersInRegex: ANSI syntax token colors.
+const TOKEN_COLORS = /\x1b\[(?:38;5;(\d+)|39)m/g;
 
 function themed(value: string): string {
 	const plain = theme.fgRaw("mdCodeBlock");
+	let active = plain;
 	return value
 		.split("\n")
-		.map(
-			line =>
-				plain +
-				line
-					// biome-ignore lint/suspicious/noControlCharactersInRegex: Terminal rendering intentionally recognizes ANSI control bytes.
-					.replace(/\x1b\[38;5;(\d+)m/g, (ansi, index: string) => {
-						const token = syntaxColors[index];
-						return token ? theme.fgRaw(token) : ansi;
-					})
-					// biome-ignore lint/suspicious/noControlCharactersInRegex: Terminal rendering intentionally recognizes ANSI control bytes.
-					.replace(/\x1b\[39m/g, plain) +
-				"\x1b[39m",
-		)
+		.map(line => {
+			const leading = active;
+			// Carry multiline token colors across rows, restoring the base after tokens.
+			const content = line.replace(
+				TOKEN_COLORS,
+				(ansi, index: string | undefined) => {
+					active =
+						index === undefined
+							? plain
+							: syntaxColors[index]
+								? theme.fgRaw(syntaxColors[index])
+								: ansi;
+					return active;
+				},
+			);
+			return `${leading}${content}\x1b[39m`;
+		})
 		.join("\n");
 }
 

@@ -8,21 +8,23 @@
 	"exports": {
 		".": "./src/index.ts",
 		"./adapters/claude-code": "./src/adapters/claude-code/index.ts",
-		"./application": "./src/agent/index.ts",
-		"./commands": "./src/capabilities/commands/index.ts",
-		"./configuration": "./src/config/index.ts",
-		"./configuration/runtime": "./src/config/runtime-config.ts",
+		"./application": "./src/application/index.ts",
+		"./commands": "./src/features/commands/index.ts",
+		"./configuration": "./src/configuration/index.ts",
+		"./configuration/runtime": "./src/configuration/runtime-config.ts",
 		"./context": "./src/context/index.ts",
 		"./developer-tools": "./src/developer-tools.ts",
 		"./formatting": "./src/formatting.ts",
-		"./reasoning": "./src/capabilities/reasoning/index.ts",
-		"./sessions": "./src/session/index.ts",
-		"./skills": "./src/capabilities/skills/loader.ts",
+		"./reasoning": "./src/features/reasoning/index.ts",
+		"./sessions": "./src/persistence/index.ts",
+		"./skills": "./src/features/skills/loader.ts",
 		"./tools": "./src/tools.ts",
 		"./trust": "./src/trust/index.ts",
-		"./eval": "./src/capabilities/eval/index.ts",
+		"./eval": "./src/features/eval/index.ts",
 		"./*": "./src/*.ts",
-		"./*.js": "./src/*.ts"
+		"./*.js": "./src/*.ts",
+		"./diagnostics": "./src/diagnostics/doctor.ts",
+		"./shell": "./src/utilities/shell.ts"
 	},
 	"scripts": {
 		"test": "bun test $(find src -name '*.test.ts' -type f -print)",
@@ -38,7 +40,8 @@
 		"adm-zip": "catalog:",
 		"emphasize": "catalog:",
 		"ignore": "catalog:",
-		"puppeteer": "catalog:"
+		"puppeteer": "catalog:",
+		"tar-stream": "^3.2.2"
 	},
 	"devDependencies": {
 		"@types/node": "catalog:",

@@ -6,7 +6,7 @@ import {
 	DEFAULT_MAX_BYTES,
 	formatTruncationNotice,
 	truncateTail,
-} from "../shared/truncate.ts";
+} from "../utilities/truncate.ts";
 
 export const web_fetch: Tool = {
 	readOnly: true,

@@ -8,18 +8,23 @@ import type {
 } from "@logician/log-runtime/sessions";
 import { RESET } from "../../../terminal/core.ts";
 import { theme } from "../../../terminal/theme.ts";
-import { highlight, highlightAuto } from "../highlight.ts";
+import {
+	type CodeFence,
+	closesCodeFence,
+	codeFenceContent,
+	openCodeFence,
+} from "../code-fence.ts";
 import { wrapText } from "../layout.ts";
 import {
-	extractLangFromFence,
 	renderInline,
 	stripThinkingToolMarkup,
 	unwrapThinkingChannel,
 } from "../text-utils.ts";
+import { renderCodeBlock } from "./code-block.ts";
 
 export function renderThinkingChunk(
 	chunk: AssistantChunk,
-	_streaming: boolean,
+	streaming: boolean,
 	thinkingMode: ThinkingDisplayStyle,
 	currentWidth: number,
 ): string[] {
@@ -46,7 +51,7 @@ export function renderThinkingChunk(
 			break;
 		}
 		case "expanded": {
-			renderThinkingExpanded(text, lines, currentWidth);
+			renderThinkingExpanded(text, lines, currentWidth, streaming);
 			break;
 		}
 	}
@@ -62,69 +67,43 @@ function renderThinkingExpanded(
 	text: string,
 	lines: string[],
 	currentWidth: number,
-): void {
-	const rawLines = text.split("\n");
-	let inCodeBlock = false;
-	let codeContent = "";
-	let codeBlockLang: string | null = null;
-	const fg = theme.fgRaw("thinkingText");
-
-	for (const rawLine of rawLines) {
-		if (rawLine.startsWith("```")) {
-			if (inCodeBlock) {
-				renderThinkingCodeBlock(codeContent, codeBlockLang, lines, false);
-				inCodeBlock = false;
-				codeContent = "";
-				codeBlockLang = null;
-			} else {
-				inCodeBlock = true;
-				codeBlockLang = extractLangFromFence(rawLine);
-			}
-			continue;
-		}
-
-		if (inCodeBlock) {
-			codeContent += `${rawLine}\n`;
-		} else {
-			// Wrap plain text
-			const wrapped = wrapText(rawLine, currentWidth - 4);
-			for (const w of wrapped) {
-				lines.push(`${fg}  ${renderInline(w, fg)}${RESET}`);
-			}
-		}
-	}
-
-	// Flush any unterminated code block
-	if (inCodeBlock && codeContent) {
-		renderThinkingCodeBlock(codeContent, codeBlockLang, lines, true);
-	}
-}
-
-function renderThinkingCodeBlock(
-	content: string,
-	language: string | null,
-	lines: string[],
 	streaming: boolean,
 ): void {
-	const code = content.replace(/\n$/, "");
-	if (!code) return;
-
-	let highlightedCode = code;
-	try {
-		const highlighted = language
-			? highlight(code, language)
-			: highlightAuto(code);
-		highlightedCode = highlighted.value;
-	} catch {
-		// Unknown or incomplete languages remain readable as plain code.
+	const rawLines = text.split("\n");
+	let fence: CodeFence | undefined;
+	let code: string[] = [];
+	const fg = theme.fgRaw("thinkingText");
+	for (const rawLine of rawLines) {
+		if (fence) {
+			if (closesCodeFence(rawLine, fence)) {
+				lines.push(
+					...renderCodeBlock(code, {
+						width: currentWidth,
+						language: fence.language,
+						closed: true,
+						streaming,
+					}),
+				);
+				fence = undefined;
+				code = [];
+			} else code.push(codeFenceContent(rawLine, fence));
+			continue;
+		}
+		const opening = openCodeFence(rawLine);
+		if (opening) {
+			fence = opening;
+			continue;
+		}
+		for (const row of wrapText(rawLine, currentWidth - 4))
+			lines.push(`${fg}  ${renderInline(row, fg)}${RESET}`);
 	}
-
-	const codeLines = highlightedCode.split("\n");
-	const label = language || "code";
-	const meta = `${label} · ${codeLines.length} line${codeLines.length === 1 ? "" : "s"}${streaming ? " · streaming" : ""}`;
-	const border = theme.fgRaw("separator");
-	lines.push(`${border}  ┌─${RESET} ${theme.fg("mdCode", meta)}${RESET}`);
-	for (const line of codeLines) {
-		lines.push(`${border}  │${RESET} ${line}${RESET}`);
-	}
+	if (fence)
+		lines.push(
+			...renderCodeBlock(code, {
+				width: currentWidth,
+				language: fence.language,
+				closed: false,
+				streaming,
+			}),
+		);
 }

@@ -33,3 +33,23 @@ bun test packages/log-tui/src/__tests__/theme-readability.test.ts
 When changing a palette, keep success/error/diff meanings consistent and adjust
 foregrounds together with their surfaces. Syntax rendering uses the active
 palette; the runtime's cached highlighting remains independent of theme changes.
+
+## Syntax roles
+
+Custom palettes can set dedicated syntax roles without changing JSON output colors:
+
+| Token | Fallback for existing palettes |
+| --- | --- |
+| `syntaxKeyword` | `jsonKeyword` |
+| `syntaxString` | `jsonString` |
+| `syntaxComment` | `dim` |
+| `syntaxNumber`, `syntaxConstant` | `jsonNumber` |
+| `syntaxFunction`, `syntaxAttribute` | `jsonKey` |
+| `syntaxType` | `accent` |
+| `syntaxOperator` | `jsonPunctuation` |
+| `syntaxPunctuation` | `muted` |
+
+Omitting these keys preserves compatibility with older themes. All bundled
+palettes are checked for syntax-role contrast in truecolor and 256-color modes.
+Multiline comments/strings and soft wraps retain their token color; closing a
+nested syntax span restores its enclosing color.

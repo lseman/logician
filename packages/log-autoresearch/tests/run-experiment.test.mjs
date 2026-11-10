@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
 
-import { AutoresearchSession } from "../src/index.ts";
+import { AutoresearchSession } from "../src/session.ts";
 
 function freshDir() {
 	return fs.mkdtempSync(path.join(tmpdir(), "logician-autoresearch-run-"));

@@ -1,13 +1,74 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
-import { HookBus } from "../../hooks/hook-bus.ts";
-import type { ToolCall } from "../../types/messages.ts";
+import type { ToolCall } from "../../contracts/messages.ts";
+import { HookBus } from "../../hooks/bus.ts";
 
 const ctx = {
 	toolCall: { id: "1", name: "bash", arguments: "{}" } as ToolCall,
 	args: {},
 	iteration: 1,
 };
+
+void test("named hook bundles register every handler and roll back failed registrations", async () => {
+	const bus = new HookBus();
+	let calls = 0;
+	const off = bus.register(
+		{
+			beforeToolCall: () => {
+				calls++;
+				return undefined;
+			},
+			afterToolCall: () => undefined,
+		},
+		{ id: "bundle" },
+	);
+	await bus.toHooks().beforeToolCall?.(ctx);
+	assert.equal(calls, 1);
+	off();
+	bus.on("afterToolCall", () => undefined, { id: "blocked:afterToolCall" });
+	assert.throws(
+		() =>
+			bus.register(
+				{
+					beforeToolCall: () => {
+						calls++;
+						return undefined;
+					},
+					afterToolCall: () => undefined,
+				},
+				{ id: "blocked" },
+			),
+		/Duplicate/,
+	);
+	await bus.toHooks().beforeToolCall?.(ctx);
+	assert.equal(calls, 1);
+});
+
+void test("getToolChoice participates in composition with the last defined directive winning", async () => {
+	const bus = new HookBus();
+	const off = bus.register({
+		getToolChoice: () => ({ hard: true, toolChoice: "read" }),
+	});
+	bus.register({ getToolChoice: () => undefined });
+	const context = { messages: [], iteration: 1, availableTools: ["read"] };
+	assert.deepEqual(await bus.toHooks().getToolChoice?.(context), {
+		hard: true,
+		toolChoice: "read",
+	});
+	off();
+	assert.equal(await bus.toHooks().getToolChoice?.(context), undefined);
+});
+
+void test("a system-prompt-only start hook returns no history to append", async () => {
+	const bus = new HookBus();
+	bus.on("beforeAgentStart", () => ({ systemPrompt: "override" }));
+	const result = await bus.toHooks().beforeAgentStart?.({
+		prompt: "hello",
+		systemPrompt: "base",
+		messages: [{ role: "user", content: "history" }],
+	});
+	assert.deepEqual(result, { messages: [], systemPrompt: "override" });
+});
 
 void test("beforeToolCall: first content result short-circuits", async () => {
 	const bus = new HookBus();
@@ -55,18 +116,21 @@ void test("a throwing handler is skipped and reported, chain continues", async (
 
 void test("beforeAgentStart threads context through every layer", async () => {
 	const bus = new HookBus();
-	bus.on("beforeAgentStart", ({ messages }) => ({
-		messages: [...messages, { role: "user", content: "first" }],
+	bus.on("beforeAgentStart", () => ({
+		messages: [{ role: "user", content: "first" }],
 		systemPrompt: "layer one",
 	}));
-	bus.on("beforeAgentStart", ({ messages, systemPrompt }) => ({
-		messages: [...messages, { role: "user", content: systemPrompt }],
-		systemPrompt: "layer two",
-	}));
+	bus.on("beforeAgentStart", ({ messages, systemPrompt }) => {
+		assert.equal(messages.length, 2);
+		return {
+			messages: [{ role: "user", content: systemPrompt }],
+			systemPrompt: "layer two",
+		};
+	});
 	const result = await bus.toHooks().beforeAgentStart?.({
 		prompt: "prompt",
 		systemPrompt: "base",
-		messages: [],
+		messages: [{ role: "user", content: "history" }],
 	});
 	assert.equal(result?.systemPrompt, "layer two");
 	assert.deepEqual(

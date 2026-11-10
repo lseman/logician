@@ -1,7 +1,7 @@
 // ── GitHub MCP client lookup ─────────────────────────────────────────────────
 // Shared helper for pr:// and issue:// protocol handlers.
 
-import { getMcpRegistryInstance } from "../capabilities/mcp/mcp-server-registry.ts";
+import { getMcpRegistryInstance } from "../features/mcp/mcp-server-registry.ts";
 
 /**
  * Find the first GitHub MCP client by inspecting server names.

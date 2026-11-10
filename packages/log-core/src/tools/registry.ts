@@ -7,15 +7,15 @@
 
 import { statSync } from "node:fs";
 import { resolve } from "node:path";
-import { CancellationScope } from "../lifecycle/cancellation-scope.ts";
-import { DEFAULT_TRUNCATION } from "../types/config.ts";
+import { DEFAULT_TRUNCATION } from "../contracts/config.ts";
 import type {
 	AskUserContext,
 	Tool,
 	ToolCall,
 	ToolContext,
 	ToolResult,
-} from "../types/messages.ts";
+} from "../contracts/messages.ts";
+import { CancellationScope } from "../lifecycle/cancellation-scope.ts";
 import {
 	clearBashDebugger,
 	getBashDebuggerReport,
@@ -26,6 +26,7 @@ import {
 } from "./bash-debugger.ts";
 import { parseToolInput } from "./internal/parser.ts";
 import { normalizeProviderToolSchema } from "./provider-schema.ts";
+import { ToolSearchIndex } from "./search-index.ts";
 import { ToolResultCache } from "./tool-result-cache.ts";
 
 /** Default cap on tool execution time. Tools can override via timeoutMs. */
@@ -44,7 +45,7 @@ const SEARCH_TOOLS_NAME = "search_tools";
  * of relevance is the actual context-bloat source, not the small built-in set.
  */
 function isDeferredByDefault(tool: Tool): boolean {
-	return tool.origin?.kind === "mcp";
+	return tool.deferred ?? tool.origin?.kind === "mcp";
 }
 
 function truncateResultMiddle(text: string, maxChars: number): string {
@@ -88,7 +89,9 @@ export interface ToolRegistryOptions {
 	allowedPaths?: string[] | undefined;
 	allowAllPaths?: boolean | undefined;
 	signal?: AbortSignal | undefined;
-	onQuestionRequest?: ((ctx: AskUserContext) => Promise<string>) | undefined;
+	onQuestionRequest?:
+		| ((ctx: AskUserContext, signal?: AbortSignal) => Promise<string>)
+		| undefined;
 	/** Cache for tool results (P0-1). Pass null to disable caching. */
 	cache?: ToolResultCache | null | undefined;
 	/** Loaded skills for skill:// URL resolution. */
@@ -120,6 +123,7 @@ export class ToolRegistry {
 	private defaultToolTimeoutMs: number;
 	private maxResultChars: number;
 	/** Deferred tool names resolved this session — get full schemas from here on. */
+	private readonly searchIndex = new ToolSearchIndex();
 	private resolvedDeferred = new Set<string>();
 
 	constructor(options?: ToolRegistryOptions) {
@@ -139,6 +143,8 @@ export class ToolRegistry {
 
 	register(tool: Tool): void {
 		this.tools.set(tool.name, tool);
+		if (isDeferredByDefault(tool)) this.searchIndex.set(tool);
+		else this.searchIndex.delete(tool.name);
 		if (isDeferredByDefault(tool) && !this.tools.has(SEARCH_TOOLS_NAME)) {
 			this.tools.set(SEARCH_TOOLS_NAME, this.createSearchToolsTool());
 		}
@@ -164,6 +170,12 @@ export class ToolRegistry {
 			parameters: {
 				type: "object",
 				properties: {
+					limit: {
+						type: "integer",
+						minimum: 1,
+						maximum: 20,
+						description: "Maximum tools to load (default 5).",
+					},
 					query: {
 						type: "string",
 						description:
@@ -176,17 +188,29 @@ export class ToolRegistry {
 			readOnly: true,
 			execute: async args => {
 				const query = typeof args.query === "string" ? args.query : "";
-				const matches = this.resolveDeferredTools(query);
+				if (!query.trim() || query.length > 256)
+					return {
+						content: "Search query must contain 1–256 characters.",
+						isError: true,
+					};
+				const limit = args.limit === undefined ? 5 : Number(args.limit);
+				if (!Number.isSafeInteger(limit) || limit < 1 || limit > 20)
+					return {
+						content: "Search limit must be an integer 1–20.",
+						isError: true,
+					};
+				const matches = this.resolveDeferredTools(query, limit);
 				if (matches.length === 0) {
 					const remaining = this.deferredTools();
 					return remaining.length > 0
 						? `No matching tools for "${query}". Available: ${remaining
+								.slice(0, 20)
 								.map(tool => tool.name)
 								.join(", ")}`
 						: "No additional tools available.";
 				}
 				return matches
-					.map(tool => `${tool.name}: ${tool.description}`)
+					.map(tool => `${tool.name}: ${tool.description.slice(0, 500)}`)
 					.join("\n");
 			},
 		};
@@ -194,6 +218,8 @@ export class ToolRegistry {
 
 	unregister(name: string): void {
 		this.tools.delete(name);
+		this.searchIndex.delete(name);
+		this.resolvedDeferred.delete(name);
 	}
 
 	has(name: string): boolean {
@@ -221,16 +247,10 @@ export class ToolRegistry {
 	 * promoted to resolved (their full schema is included from the next
 	 * toToolDefinitions() call on) and returned for the caller to report.
 	 */
-	resolveDeferredTools(query: string): Tool[] {
-		const terms = query
-			.toLowerCase()
-			.split(/[^a-z0-9]+/)
-			.filter(Boolean);
-		const matches = this.deferredTools().filter(tool => {
-			const haystack =
-				`${tool.name} ${tool.label ?? ""} ${tool.description}`.toLowerCase();
-			return terms.length === 0 || terms.some(term => haystack.includes(term));
-		});
+	resolveDeferredTools(query: string, limit = 5): Tool[] {
+		const matches = this.searchIndex
+			.search(query)
+			.slice(0, Math.max(0, Math.min(20, limit)));
 		for (const tool of matches) this.resolvedDeferred.add(tool.name);
 		return matches;
 	}

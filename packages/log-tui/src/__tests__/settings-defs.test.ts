@@ -5,7 +5,7 @@ import { strict as assert } from "node:assert";
 import {
 	buildSettingsDefs,
 	type SettingsData,
-} from "../app/overlay-controllers/settings-defs.ts";
+} from "../application/controllers/overlays/settings-defs.ts";
 
 const view: SettingsData = {
 	model: "test-model",

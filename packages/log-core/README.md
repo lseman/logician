@@ -5,7 +5,8 @@ The foundational, product-independent agent engine.
 It owns the provider loop, execution harness, interactive agent sessions, hooks,
 policies, tool contracts, conversation state, durable session storage, and
 compaction. It must not import Logician feature or product packages. Runtime
-integrations belong in `@logician/log-runtime`.
+integrations belong in `@logician/log-runtime`. Context compaction is supplied
+by the foundation package `@logician/log-compaction`; it does not depend on core.
 
 The lifecycle roles are intentionally distinct:
 
@@ -19,11 +20,24 @@ The lifecycle roles are intentionally distinct:
 Dependency direction:
 
 ```text
-log-core <- memoriam / log-rag / log-eoh / log-autoresearch <- log-runtime <- tui
+wire / log-natives / log-compaction <- log-core <- log-runtime <- log-tui
+log-rag / log-eoh / log-autoresearch ------------^
 ```
 
 Applications use `@logician/log-core/session`. Lower-level engines and tests may
 use `@logician/log-core/harness` directly.
+
+## Source layout
+
+- `contracts/` defines shared vocabulary and client protocol types.
+- `agent/` owns interactive sessions, conversation state, queues, and lifecycle.
+- `execution/` runs turns, with separate phases, tool execution, context, and provider handling.
+- `providers/` implements model backends and adapters.
+- `persistence/` stores conversation trees and checkpoints.
+- `hooks/`, `rules/`, and `policy/` hold interception, stream rules, and execution policy.
+
+The explicit package exports, including `/harness` and `/session`, retain their
+names while pointing to these implementation modules.
 
 ## Event journal
 

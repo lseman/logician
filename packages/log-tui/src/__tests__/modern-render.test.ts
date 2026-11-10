@@ -704,7 +704,7 @@ void test("click-expanded write shows every line without a Ctrl+O hint", () => {
 	assert.equal(display.handleMouse(4, toolRow), true);
 
 	const expanded = plain(display.render(100).join("\n"));
-	assert.match(expanded, /24│line-24/);
+	assert.match(expanded, /24 │ line-24/);
 	assert.doesNotMatch(expanded, /more lines · ctrl\+o to expand/);
 });
 
@@ -795,7 +795,7 @@ void test("click-expanded write with append mode shows every appended line", () 
 	assert.equal(display.handleMouse(4, toolRow), true);
 
 	const expanded = plain(display.render(100).join("\n"));
-	assert.match(expanded, /24│appended-24/);
+	assert.match(expanded, /24 │ appended-24/);
 	assert.doesNotMatch(expanded, /more lines · ctrl\+o to expand/);
 });
 

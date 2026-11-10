@@ -10,7 +10,7 @@ import {
 	type ExecBridge,
 	parseExecArgs,
 	runHeadlessExec,
-} from "../app/headless-exec.ts";
+} from "../application/headless/exec.ts";
 
 class MemoryWriter {
 	value = "";
@@ -223,4 +223,29 @@ void test("compaction, retries, and permission requests are counted and passed t
 	assert.equal(meta.permission_requests, 1);
 	assert.equal(meta.compactions, 1);
 	assert.equal(meta.retries, 1);
+});
+
+void test("headless terminal receipts reflect blocked outcomes even when sendMessage resolves", async () => {
+	const stdout = new MemoryWriter();
+	const stderr = new MemoryWriter();
+	const bridge = Object.assign(new FakeBridge([]), {
+		getRunOutcome: () => ({
+			status: "blocked",
+			summary: "Verification budget exhausted",
+		}),
+	});
+	const code = await runHeadlessExec(bridge, {
+		prompt: "complete",
+		jsonl: true,
+		cwd: "/tmp",
+		stdout,
+		stderr,
+	});
+	assert.equal(code, 1);
+	const records = stdout.value
+		.trim()
+		.split("\n")
+		.map(line => JSON.parse(line));
+	assert.equal(records.at(-2).meta.status, "blocked");
+	assert.match(records.at(-2).meta.error, /budget exhausted/);
 });

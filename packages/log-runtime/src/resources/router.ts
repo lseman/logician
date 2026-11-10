@@ -148,9 +148,9 @@ export class InternalUrlRouter {
 		const parts: string[] = [];
 		for (const host of this.describe()) {
 			const handler = this.#handlers.get(host.scheme);
-			if (!handler || !handler.promptDoc) continue;
+			if (!handler?.promptDoc) continue;
 			const doc = handler.promptDoc(host);
-			if (doc && doc.trim()) parts.push(doc);
+			if (doc?.trim()) parts.push(doc);
 		}
 		return parts.join("\n\n");
 	}

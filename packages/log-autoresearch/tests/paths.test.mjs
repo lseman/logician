@@ -10,7 +10,7 @@ import {
 	hookScriptPath,
 	sessionFileCandidates,
 	sessionFilePath,
-} from "../src/paths.ts";
+} from "../src/persistence/paths.ts";
 
 function freshDir() {
 	return fs.mkdtempSync(path.join(tmpdir(), "pi-autoresearch-paths-"));

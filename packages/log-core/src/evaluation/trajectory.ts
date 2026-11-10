@@ -1,4 +1,4 @@
-import type { AgentEvent } from "../types/messages.ts";
+import type { AgentEvent } from "../contracts/messages.ts";
 
 export interface TrajectorySummary {
 	status?:

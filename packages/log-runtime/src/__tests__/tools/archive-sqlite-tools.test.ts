@@ -5,9 +5,9 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { ToolResult } from "@logician/log-core";
 import { InternalUrlRouter } from "../../resources/router.ts";
-import { hasBeenRead } from "../../shared/read-tracker.ts";
 import { createReadTool } from "../../tools/read-file.ts";
 import { createWriteTool } from "../../tools/write-file.ts";
+import { hasBeenRead } from "../../utilities/read-tracker.ts";
 
 const dirs: string[] = [];
 afterEach(() => {

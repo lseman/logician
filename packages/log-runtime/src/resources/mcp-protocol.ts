@@ -4,7 +4,7 @@
 //   mcp://                          — list configured MCP servers
 //   mcp://<server>/<resource-uri>   — read a resource from a specific server
 
-import { getMcpRegistryInstance } from "../capabilities/mcp/mcp-server-registry.ts";
+import { getMcpRegistryInstance } from "../features/mcp/mcp-server-registry.ts";
 import type { InternalResource, InternalUrl, ProtocolHandler } from "./types";
 
 export class McpProtocolHandler implements ProtocolHandler {

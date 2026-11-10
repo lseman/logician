@@ -7,7 +7,7 @@
 
 import { readFileSync, statSync } from "node:fs";
 import * as path from "node:path";
-import { loadNative } from "../../shared/native-addon.ts";
+import { loadNative } from "../../utilities/native-addon.ts";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 

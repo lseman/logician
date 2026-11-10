@@ -6,15 +6,18 @@ import type { InternalResource } from "../../resources/types.ts";
 import {
 	formatConflictBlocks,
 	parseConflictBlocks,
-} from "../../shared/conflict-resolution.ts";
-import { getNativeEditStore } from "../../shared/native-addon.ts";
-import { ensureInsideCwd, resolveReadPath } from "../../shared/path-utils.ts";
+} from "../../utilities/conflict-resolution.ts";
+import { getNativeEditStore } from "../../utilities/native-addon.ts";
+import {
+	ensureInsideCwd,
+	resolveReadPath,
+} from "../../utilities/path-utils.ts";
 import {
 	type ContainerSelectorMatch,
 	detectArchiveSelector,
 	detectSqliteSelector,
-} from "../../shared/selector-path.ts";
-import { formatSize } from "../../shared/truncate.ts";
+} from "../../utilities/selector-path.ts";
+import { formatSize } from "../../utilities/truncate.ts";
 import {
 	archiveFamilyFromPath,
 	listArchiveEntries,

@@ -7,6 +7,10 @@ import type {
 
 export function selectCurrentTurn(state: SessionState): Turn | undefined {
 	if (!state.currentTurnId) return undefined;
+	// Streaming normally targets the tail. Keep the first-match fallback for
+	// restored histories and callers selecting an older turn.
+	const last = state.turns.at(-1);
+	if (last?.id === state.currentTurnId) return last;
 	return state.turns.find(turn => turn.id === state.currentTurnId);
 }
 

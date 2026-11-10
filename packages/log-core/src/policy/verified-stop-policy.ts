@@ -1,4 +1,4 @@
-import type { MutationReceipt } from "../types/messages.ts";
+import type { MutationReceipt } from "../contracts/messages.ts";
 import type {
 	NamedAgentStopPolicy,
 	StopPolicyContext,

@@ -16,7 +16,7 @@ import type {
 	UrlCompletion,
 } from "./types.ts";
 
-interface RuleStore {
+export interface RuleStore {
 	rules: Map<
 		string,
 		{ name: string; content: string; path: string; description: string }
@@ -36,17 +36,18 @@ export function getRuleStore(): RuleStore | null {
 export class RuleProtocolHandler implements ProtocolHandler {
 	readonly scheme = "rule";
 	readonly immutable = true;
+	constructor(private readonly store: () => RuleStore | null = getRuleStore) {}
 
 	resolve(
 		url: InternalUrl,
 		_context?: ResolveContext,
 	): Promise<InternalResource> {
-		const store = _store;
+		const store = this.store();
 		if (!store) {
 			throw new Error("No rule store configured");
 		}
 
-		const target = url.pathname || url.target;
+		const target = url.target;
 
 		// rule://list → list all rules
 		if (target === "list" || target === "") {
@@ -79,7 +80,7 @@ export class RuleProtocolHandler implements ProtocolHandler {
 	}
 
 	complete(query: string, _context?: ResolveContext): Promise<UrlCompletion[]> {
-		const store = _store;
+		const store = this.store();
 		if (!store) return Promise.resolve([]);
 
 		const rules = Array.from(store.rules.values());
@@ -100,7 +101,7 @@ export class RuleProtocolHandler implements ProtocolHandler {
 	}
 
 	promptDoc(host: SchemeHost): string | undefined {
-		const store = _store;
+		const store = this.store();
 		if (!store || store.rules.size === 0) return undefined;
 
 		host.addressable = true;

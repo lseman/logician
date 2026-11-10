@@ -14,24 +14,24 @@ import * as path from "node:path";
 import type { Tool, ToolResult } from "@logician/log-core";
 import { extractInternalUrlScheme } from "../resources/parse.ts";
 import type { InternalUrlRouter } from "../resources/router.ts";
-import { appendToFile } from "../shared/atomic-write.ts";
-import { ensureInsideCwd, resolvePath } from "../shared/path-utils.ts";
+import { appendToFile } from "../utilities/atomic-write.ts";
+import { ensureInsideCwd, resolvePath } from "../utilities/path-utils.ts";
 import {
 	hasBeenRead,
 	isStaleSinceRead,
 	refreshAfterWrite,
-} from "../shared/read-tracker.ts";
+} from "../utilities/read-tracker.ts";
 import {
 	detectArchiveSelector,
 	detectSqliteSelector,
-} from "../shared/selector-path.ts";
-import { highlightAuto } from "../shared/syntax-highlighter.ts";
+} from "../utilities/selector-path.ts";
+import { highlightAuto } from "../utilities/syntax-highlighter.ts";
 import {
 	DEFAULT_MAX_BYTES,
 	DEFAULT_MAX_LINES,
 	formatSize,
 	truncateHead,
-} from "../shared/truncate.ts";
+} from "../utilities/truncate.ts";
 import { createMutationSession } from "./mutation/session.js";
 import {
 	archiveFamilyFromPath,
@@ -135,7 +135,7 @@ function buildWriteTool(router?: InternalUrlRouter): Tool {
 				const archiveMatch = detectArchiveSelector(filePath, cwd, {
 					requireExisting: false,
 				});
-				if (archiveMatch && archiveMatch.selector) {
+				if (archiveMatch?.selector) {
 					if (append)
 						return "Error: append is not supported for archive members.";
 					return withFileMutationQueue(archiveMatch.absolutePath, async () => {
@@ -181,7 +181,7 @@ function buildWriteTool(router?: InternalUrlRouter): Tool {
 				const sqliteMatch = detectSqliteSelector(filePath, cwd, {
 					requireExisting: false,
 				});
-				if (sqliteMatch && sqliteMatch.selector) {
+				if (sqliteMatch?.selector) {
 					if (append) return "Error: append is not supported for SQLite rows.";
 					return withFileMutationQueue(sqliteMatch.absolutePath, async () => {
 						ensureInsideCwd(

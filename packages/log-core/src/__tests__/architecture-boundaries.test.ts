@@ -9,27 +9,27 @@ import path from "node:path";
  */
 const MODULE_LAYER = new Map([
 	// Foundation: shared contracts and plumbing.
-	["types", 0],
+	["contracts", 0],
 	["lifecycle", 0],
 	["events", 0],
 	// Primitives.
 	["tools", 1],
-	["config", 1],
+	["configuration", 1],
 	["evaluation", 1],
 	// Model I/O.
-	["provider", 2],
+	["providers", 2],
 	// Capabilities built on the provider.
-	["session", 3],
+	["persistence", 3],
 	["guards", 3],
-	["ttsr", 3],
+	["rules", 3],
 	["policy", 3],
 	["context", 3],
 	// Orchestration: the agent loop and its hook/extension surfaces.
-	["loop", 5],
+	["execution", 5],
 	["hooks", 5],
 	["extensions", 5],
 	// The session that owns a running agent.
-	["harness", 6],
+	["agent", 6],
 ]);
 
 async function sourceFiles(root: string): Promise<string[]> {
@@ -58,8 +58,8 @@ async function scannedImports(source: string): Promise<string[]> {
 }
 
 describe("core architecture boundaries", () => {
-	test("source contains only foundational modules (flat layout)", async () => {
-		const sourceRoot = path.resolve(import.meta.dir, "../");
+	test("every source module declares its architectural layer", async () => {
+		const sourceRoot = path.resolve(import.meta.dir, "..");
 		const entries = await readdir(sourceRoot, { withFileTypes: true });
 		const directories = entries
 			.filter(entry => entry.isDirectory() && entry.name !== "__tests__")
@@ -69,26 +69,37 @@ describe("core architecture boundaries", () => {
 	});
 
 	test("source does not import workspace feature packages", async () => {
-		const sourceRoot = path.resolve(import.meta.dir, "../");
+		const sourceRoot = path.resolve(import.meta.dir, "..");
 		const offenders: string[] = [];
-		// Files in log-core that import from @logician/log-snapcompact (allowed)
-		const allowed = new Set([
-			"provider/messages.ts",
+		const foundations = new Set([
+			"@logician/wire",
+			"@logician/log-natives",
+			"@logician/log-compaction",
 		]);
+		const manifest = JSON.parse(
+			await readFile(path.resolve(sourceRoot, "../package.json"), "utf8"),
+		) as { dependencies: Record<string, string> };
 		for (const file of await sourceFiles(sourceRoot)) {
 			if (file.includes(`${path.sep}__tests__${path.sep}`)) continue;
 			const rel = path.relative(sourceRoot, file);
-			if (allowed.has(rel)) continue;
-			const content = await readFile(file, "utf8");
-			if (/from\s+["']@logician\/log-snapcompact/.test(content)) {
-				offenders.push(rel);
+			for (const specifier of await scannedImports(
+				await readFile(file, "utf8"),
+			)) {
+				if (!specifier.startsWith("@logician/")) continue;
+				const packageName = specifier.split("/").slice(0, 2).join("/");
+				if (
+					!foundations.has(packageName) ||
+					!manifest.dependencies[packageName]
+				) {
+					offenders.push(`${rel} -> ${specifier}`);
+				}
 			}
 		}
 		expect(offenders).toEqual([]);
 	});
 
 	test("modules never import from a higher layer", async () => {
-		const sourceRoot = path.resolve(import.meta.dir, "../");
+		const sourceRoot = path.resolve(import.meta.dir, "..");
 		const violations: string[] = [];
 		for (const file of await sourceFiles(sourceRoot)) {
 			if (file.includes(`${path.sep}__tests__${path.sep}`)) continue;
@@ -115,9 +126,9 @@ describe("core architecture boundaries", () => {
 	});
 
 	test("protocol types are self-contained (no workspace deps)", async () => {
-		const sourceRoot = path.resolve(import.meta.dir, "../");
-		const protocolFile = path.resolve(sourceRoot, "types/protocol.ts");
-		const eventFile = path.resolve(sourceRoot, "types/events.ts");
+		const sourceRoot = path.resolve(import.meta.dir, "..");
+		const protocolFile = path.resolve(sourceRoot, "contracts/protocol.ts");
+		const eventFile = path.resolve(sourceRoot, "contracts/events.ts");
 		const protocolSources = [protocolFile, eventFile];
 		const offenders: string[] = [];
 		for (const file of protocolSources) {
@@ -137,7 +148,7 @@ describe("core architecture boundaries", () => {
 		const missing: string[] = [];
 		for (const [name, target] of Object.entries(packageJson.exports ?? {})) {
 			// Skip wildcard subpath exports — they don't resolve to individual files
-			if (name.endsWith('./*') || name.endsWith('./*.js')) continue;
+			if (name.endsWith("./*") || name.endsWith("./*.js")) continue;
 			try {
 				await readFile(path.resolve(packageRoot, target));
 			} catch {
@@ -148,7 +159,7 @@ describe("core architecture boundaries", () => {
 	});
 
 	test("every production module is reachable from a public export", async () => {
-		const sourceRoot = path.resolve(import.meta.dir, "../");
+		const sourceRoot = path.resolve(import.meta.dir, "..");
 		const packageRoot = path.resolve(sourceRoot, "..");
 		const files = (await sourceFiles(sourceRoot)).filter(
 			file => !file.includes(`${path.sep}__tests__${path.sep}`),
@@ -189,7 +200,7 @@ describe("core architecture boundaries", () => {
 	});
 
 	test("removed compatibility seams cannot be reintroduced", async () => {
-		const sourceRoot = path.resolve(import.meta.dir, "../");
+		const sourceRoot = path.resolve(import.meta.dir, "..");
 		const packageRoot = path.resolve(sourceRoot, "..");
 		const packageJson = JSON.parse(
 			await readFile(path.join(packageRoot, "package.json"), "utf8"),

@@ -56,3 +56,13 @@ describe("modular prompt system", () => {
 		}
 	});
 });
+
+it("default and modular prompts ship the same policy for identical capabilities", async () => {
+	const { buildStaticSystemPromptPrefix } = await import(
+		"../../context/system-prompt.ts"
+	);
+	const options = { cwd: "/workspace", selectedTools: [], contextFiles: [] };
+	expect(buildStaticSystemPromptPrefix(options).trim()).toBe(
+		buildStaticSystemPromptPrefix({ ...options, useModules: true }).trim(),
+	);
+});

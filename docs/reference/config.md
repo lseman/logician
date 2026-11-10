@@ -50,6 +50,7 @@ The current flat runtime keys include:
   "thinkingLevel": "off|minimal|low|medium|high|xhigh",
   "executionProfile": "autonomous|minimal",
   "toolExecution": "parallel|sequential",
+  "maxParallelTools": 8,
   "compaction": {
     "enabled": "boolean",
     "reserveTokens": "positive number",
@@ -75,6 +76,54 @@ The current flat runtime keys include:
 }
 ```
 
+## MCP protocol selection
+
+Each `mcpServers` entry accepts `protocol: "auto" | "modern" | "legacy"`.
+The default, `auto`, probes with the read-only `server/discover` request before
+invoking tools. It uses the 2026-07-28 metadata-based protocol when available,
+or initializes a legacy server when its response identifies legacy behavior.
+Recognized modern protocol/capability/header errors are surfaced; they do not
+trigger a legacy handshake. Failed tool calls are never replayed by negotiation.
+
+```json
+{
+  "mcpServers": {
+    "remote": {
+      "url": "https://example.org/mcp",
+      "protocol": "auto",
+      "headers": { "Authorization": "Bearer ${MCP_TOKEN}" }
+    },
+    "known-legacy": {
+      "command": "legacy-mcp-server",
+      "protocol": "legacy",
+      "timeout": 30
+    }
+  }
+}
+```
+
+`modern` requires the implemented 2026-07-28 protocol. `legacy` skips discovery
+and negotiates a handshake version. Supported handshake versions are
+2025-11-25, 2025-06-18, 2025-03-26, and (stdio only) 2024-11-05. Legacy
+HTTP+SSE endpoints are not supported; HTTP uses the Streamable HTTP binding.
+A silent stdio discovery probe waits at most 500 ms before legacy fallback;
+select `legacy` for a known old server to avoid that probe. Server setup is
+bounded to four concurrent connections with deterministic tool-name allocation.
+
+Modern HTTP requests include matching body metadata and protocol/method/name
+headers. Tool schema `x-mcp-header` annotations mirror exact property values,
+including nested properties, with the standard Base64 sentinel encoding when
+needed. Invalid annotations exclude that tool; unrelated valid tools remain
+available. Configured authentication headers are preserved, while protocol-owned
+headers come from the actual request. `timeout` is the per-request deadline in
+seconds (default 30); cancellation reaches pending HTTP and stdio requests.
+
+The client advertises no optional client capabilities. It does not implement
+sampling, elicitation, subscriptions, Tasks, or MCP Apps. Input-required results
+are surfaced as unsupported input/continuation rather than being treated as
+successful completed operations or automatically approved. This transport support
+is not a claim of full protocol or extension conformance.
+
 ## Environment variable overrides
 
 Environment overrides exist for selected deployment-sensitive settings:
@@ -88,3 +137,12 @@ Environment overrides exist for selected deployment-sensitive settings:
 | `hooks` | `LOGICIAN_HOOKS` |
 
 Logician reads `~/.logician/.env` before resolving MCP servers. It is intended for secrets referenced as `${VARIABLE}` in MCP `headers` or `env` maps.
+
+### Tool concurrency
+
+`maxParallelTools` limits active calls within a parallel tool stage (default 8).
+It must be a positive safe integer. `toolExecution: "sequential"` always runs
+one call at a time, and tools marked sequential remain ordering barriers even
+when the surrounding calls can overlap. Raise the limit for a measured I/O-heavy
+workload; lower it when tool setup or local processing delays interactive input.
+Results retain the model's tool-call order regardless of completion order.

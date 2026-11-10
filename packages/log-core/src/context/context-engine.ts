@@ -1,4 +1,4 @@
-import type { Message } from "../types/messages.ts";
+import type { Message } from "../contracts/messages.ts";
 
 export interface ContextContribution {
 	source: string;

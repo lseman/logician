@@ -4,7 +4,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { Tool } from "@logician/log-core";
-import { formatTruncationNotice } from "../shared/truncate.ts";
+import { formatTruncationNotice } from "../utilities/truncate.ts";
 
 const execFileAsync = promisify(execFile);
 

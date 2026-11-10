@@ -22,7 +22,7 @@
 //   ask         — read-only tools allowed; everything else asks
 //   plan        — read-only tools allowed; everything else denied
 
-import type { Tool, ToolCall } from "../types/messages.ts";
+import type { Tool, ToolCall } from "../contracts/messages.ts";
 
 export type PermissionMode = "acceptAll" | "acceptEdits" | "ask" | "plan";
 

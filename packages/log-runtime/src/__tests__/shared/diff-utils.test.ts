@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
 	generateEditDiffs,
 	syntheticUnifiedDiff,
-} from "../../shared/diff-utils.ts";
+} from "../../utilities/diff-utils.ts";
 
 void test("disjoint edits produce separate hunks, untouched lines stay context", async () => {
 	const before = [

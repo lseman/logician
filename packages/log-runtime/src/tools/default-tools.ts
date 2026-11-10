@@ -1,17 +1,20 @@
 import type { Tool, WebSearchConfig } from "@logician/log-core";
-import type { BrowserManager } from "../capabilities/browser/browser-manager.ts";
-import { createBrowserTool } from "../capabilities/browser/browser-tool.ts";
-import { createCompletionTool } from "../capabilities/eval/completion-tool.ts";
-import { createEvalTool } from "../capabilities/eval/eval-tool.ts";
-import type { KernelManager } from "../capabilities/eval/kernel-manager.ts";
-import { createWaitTool } from "../capabilities/eval/wait-tool.ts";
-import { createWorkpoolTool } from "../capabilities/eval/workpool-tool.ts";
-import { createHubTool } from "../capabilities/hub/hub-tool.ts";
-import { defaultHub } from "../capabilities/hub/process-manager.ts";
-import type { LspClientPool } from "../capabilities/lsp/lsp-client-pool.ts";
-import { createLspTool } from "../capabilities/lsp/lsp-tool.ts";
-import type { MemoriamGateway } from "../capabilities/memoriam/memoriam-gateway.ts";
-import { createRetainTool } from "../capabilities/memoriam/retain-tool.ts";
+import type { BrowserManager } from "../features/browser/browser-manager.ts";
+import { createBrowserTool } from "../features/browser/browser-tool.ts";
+import { createCompletionTool } from "../features/eval/completion-tool.ts";
+import { createEvalTool } from "../features/eval/eval-tool.ts";
+import type { KernelManager } from "../features/eval/kernel-manager.ts";
+import { createWaitTool } from "../features/eval/wait-tool.ts";
+import { createWorkpoolTool } from "../features/eval/workpool-tool.ts";
+import { createHubTool } from "../features/hub/hub-tool.ts";
+import {
+	defaultHub,
+	type HubProcessManager,
+} from "../features/hub/process-manager.ts";
+import type { LspClientPool } from "../features/lsp/lsp-client-pool.ts";
+import { createLspTool } from "../features/lsp/lsp-tool.ts";
+import type { MemoriamGateway } from "../features/memoriam/memoriam-gateway.ts";
+import { createRetainTool } from "../features/memoriam/retain-tool.ts";
 import { createInternalUrlRouter } from "../resources/default-router.ts";
 import type { InternalUrlRouter } from "../resources/router.ts";
 import { ast_edit } from "./ast-edit.ts";
@@ -45,6 +48,8 @@ export interface DefaultToolsOptions {
 	graphicianEnabled?: boolean;
 	// Pre-constructed kernel manager for eval/workpool tools.
 	kernelManager?: KernelManager;
+	// Named processes belong to the owning runtime when supplied.
+	hubManager?: HubProcessManager;
 	// Pre-constructed browser manager for browser automation.
 	browserManager?: BrowserManager;
 	// Pre-constructed LSP client pool for language server queries.
@@ -149,7 +154,7 @@ export function createDefaultTools(opts: DefaultToolsOptions = {}): Tool[] {
 		git,
 		resolve,
 		reject,
-		...getBuiltInTools(),
+		...getBuiltInTools({ todoEnabled: opts.todoEnabled }),
 		web_fetch,
 		...(opts.kernelManager
 			? [
@@ -160,7 +165,7 @@ export function createDefaultTools(opts: DefaultToolsOptions = {}): Tool[] {
 				]
 			: []),
 		// ── Hub (named process lifecycle) ──────────────────────────────────
-		createHubTool({ manager: defaultHub }),
+		createHubTool({ manager: opts.hubManager ?? defaultHub }),
 		// ── Web search ──────────────────────────────────────────────────
 		createWebSearchTool(webSearch),
 		// ── Browser ─────────────────────────────────────────────────────

@@ -11,7 +11,7 @@
  * conversation turns.
  */
 
-import type { Message } from "../types/messages.ts";
+import type { Message } from "../contracts/messages.ts";
 
 /**
  * Detects provider refusals in a response.

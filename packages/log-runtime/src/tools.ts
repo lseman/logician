@@ -11,46 +11,9 @@ export {
 	runPluginBackend,
 	runSessionStartHooks,
 	splitPluginArgs,
-} from "./adapters/claude-code/plugin-runtime.ts";
-export { ask } from "./capabilities/ask/index.ts";
-export { createReadSkillTool } from "./capabilities/skills/read-skill-tool.ts";
-export {
-	parseJsonWithComments,
-	parseJsonWithCommentsSafe,
-	stripJsonComments,
-} from "./shared/json-utils.ts";
-export {
-	ensureInsideCwd,
-	readUtf8IfExists,
-	resolvePath,
-	resolveReadPath,
-} from "./shared/path-utils.ts";
-export {
-	activateProjectVirtualEnv,
-	getProjectVirtualEnv,
-	getShellEnv,
-	getVirtualEnvPythonVersion,
-} from "./shared/shell.ts";
-export {
-	type HighlightResult,
-	highlight,
-	highlightAuto,
-} from "./shared/syntax-highlighter.ts";
-export {
-	DEFAULT_MAX_BYTES,
-	DEFAULT_MAX_LINES,
-	formatSize,
-	GREP_MAX_LINE_LENGTH,
-	OutputAccumulator,
-	type OutputAccumulatorOptions,
-	type OutputSnapshot,
-	sanitizeBinaryOutput,
-	type TruncationOptions,
-	type TruncationResult,
-	truncateHead,
-	truncateLine,
-	truncateTail,
-} from "./shared/truncate.ts";
+} from "./adapters/claude-code/runtime.ts";
+export { ask } from "./features/ask/index.ts";
+export { createReadSkillTool } from "./features/skills/read-skill-tool.ts";
 export { createAutoresearchTools } from "./tools/autoresearch.ts";
 export { type BashDetails, bash } from "./tools/bash.ts";
 export {
@@ -75,3 +38,40 @@ export { grep, type SearchDetails } from "./tools/search.ts";
 export { web_fetch } from "./tools/web-fetch.ts";
 export { createWebSearchTool } from "./tools/web-search.ts";
 export { write } from "./tools/write-file.ts";
+export {
+	parseJsonWithComments,
+	parseJsonWithCommentsSafe,
+	stripJsonComments,
+} from "./utilities/json-utils.ts";
+export {
+	ensureInsideCwd,
+	readUtf8IfExists,
+	resolvePath,
+	resolveReadPath,
+} from "./utilities/path-utils.ts";
+export {
+	activateProjectVirtualEnv,
+	getProjectVirtualEnv,
+	getShellEnv,
+	getVirtualEnvPythonVersion,
+} from "./utilities/shell.ts";
+export {
+	type HighlightResult,
+	highlight,
+	highlightAuto,
+} from "./utilities/syntax-highlighter.ts";
+export {
+	DEFAULT_MAX_BYTES,
+	DEFAULT_MAX_LINES,
+	formatSize,
+	GREP_MAX_LINE_LENGTH,
+	OutputAccumulator,
+	type OutputAccumulatorOptions,
+	type OutputSnapshot,
+	sanitizeBinaryOutput,
+	type TruncationOptions,
+	type TruncationResult,
+	truncateHead,
+	truncateLine,
+	truncateTail,
+} from "./utilities/truncate.ts";

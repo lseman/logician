@@ -2,7 +2,7 @@ import type {
 	HarnessIntervention,
 	HarnessInterventionAction,
 	HarnessInterventionKind,
-} from "../types/intervention.ts";
+} from "../contracts/intervention.ts";
 
 interface IncidentState {
 	id: string;

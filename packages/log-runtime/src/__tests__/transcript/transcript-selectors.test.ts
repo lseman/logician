@@ -70,3 +70,20 @@ describe("transcript selectors", () => {
 		expect(selectAssistantTools(empty)).toEqual([]);
 	});
 });
+
+test("current-turn lookup handles the tail, older turns, and missing ids", () => {
+	const older = { ...turn, id: "older" };
+	const state: SessionState = {
+		turns: [older, turn],
+		currentTurnId: turn.id,
+		thinkingDisplayMode: "expanded",
+		thinkingLevel: "off",
+	};
+	expect(selectCurrentTurn(state)).toBe(turn);
+	state.currentTurnId = older.id;
+	expect(selectCurrentTurn(state)).toBe(older);
+	state.currentTurnId = "missing";
+	expect(selectCurrentTurn(state)).toBeUndefined();
+	state.currentTurnId = null;
+	expect(selectCurrentTurn(state)).toBeUndefined();
+});

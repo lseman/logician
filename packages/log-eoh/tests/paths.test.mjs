@@ -4,7 +4,11 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { EOH_DIR, ensureParentDir, sessionFilePath } from "../src/paths.ts";
+import {
+	EOH_DIR,
+	ensureParentDir,
+	sessionFilePath,
+} from "../src/persistence/paths.ts";
 
 test("sessionFilePath returns correct path for log", () => {
 	const dir = "/tmp/test-eoh";

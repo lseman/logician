@@ -4,8 +4,8 @@ import { spawn } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BackgroundTaskRegistry } from "../../shared/background-task-registry.ts";
-import { getShellConfig } from "../../shared/shell.ts";
+import { BackgroundTaskRegistry } from "../../utilities/background-task-registry.ts";
+import { getShellConfig } from "../../utilities/shell.ts";
 
 void test("BackgroundTaskRegistry registers, tracks, lists and gets status of a background task", async () => {
 	const logDir = mkdtempSync(join(tmpdir(), "logician-task-mgr-"));

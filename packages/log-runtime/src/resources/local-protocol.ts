@@ -8,9 +8,9 @@
 
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { atomicWriteFile } from "../shared/atomic-write.ts";
-import { ensureInsideCwd } from "../shared/path-utils.ts";
-import { formatSize } from "../shared/truncate.ts";
+import { atomicWriteFile } from "../utilities/atomic-write.ts";
+import { ensureInsideCwd } from "../utilities/path-utils.ts";
+import { formatSize } from "../utilities/truncate.ts";
 import { ArtifactRegistry } from "./artifact-manager";
 
 import type {

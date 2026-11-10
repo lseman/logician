@@ -4,7 +4,7 @@ import * as configuration from "@logician/log-runtime/configuration";
 import {
 	handleSettingsSelectorAction,
 	openSettingsSelector,
-} from "../app/overlay-controllers/settings.ts";
+} from "../application/controllers/overlays/settings.ts";
 import type { SettingDef } from "../overlays/settings-overlay.ts";
 
 void test("settings exposes tri-state guards and every inference provider mode", async () => {

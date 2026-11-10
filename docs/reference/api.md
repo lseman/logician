@@ -49,6 +49,7 @@ const bridge = new AgentRuntime({
   model: 'gpt-4o',
   cwd: process.cwd(),
   permissions: { mode: 'acceptEdits' },
+  interactive: false,
 })
 
 const unsubscribe = bridge.events.subscribe(notification => {
@@ -64,6 +65,16 @@ Other notable `AgentRuntime` methods: `steer()`, `steerQueue()`, `steerNow()`,
 `getSkills()` / `invokeSkill()`,
 `getPrompts()` / `invokePrompt()`, `sendSlash()`, and
 `setPermissionMode()` / `getPermissionMode()`.
+
+For unattended use, set `interactive: false`. A tool that requires approval is
+denied with a notice rather than waiting for a UI that cannot respond; a question
+is dismissed. Explicit permission rules and modes still control permitted work.
+This option does not grant extra authority.
+
+Additional tool schemas can be deferred by setting `deferred: true` on a `Tool`.
+MCP tools defer by default; `deferred: false` explicitly opts a tool into eager
+visibility. All targets remain registered for execution and permission checks.
+Use `search_tools({ query: "github issues", limit: 5 })` to discover them.
 
 ## Event stream
 
@@ -96,7 +107,7 @@ type RuntimeEventType =
 ```
 
 Each variant has its own payload shape (see
-`packages/log-core/src/types/events.ts` for the full interfaces).
+`packages/log-core/src/contracts/events.ts` for the full interfaces).
 Most core events pass through `mapAgentEvent()`; bridge-owned features also
 emit UI-facing events such as `todos`, `steered`, `notice`, and
 `memory_update`. The [headless JSONL stream](/tutorials/headless) is a separate,

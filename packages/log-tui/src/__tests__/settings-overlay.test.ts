@@ -9,7 +9,7 @@ import {
 import {
 	normalizeKeyboardInput,
 	TerminalInputBuffer,
-} from "../terminal/input-protocol.ts";
+} from "../terminal/input/protocol.ts";
 import { visibleWidth } from "../terminal/primitives.ts";
 import { initTheme } from "../terminal/theme.ts";
 

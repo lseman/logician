@@ -7,7 +7,7 @@ import {
 	promptM1Improve,
 	promptM2Tune,
 	promptM3Simplify,
-} from "../src/prompts.ts";
+} from "../src/evolution/prompts.ts";
 
 const PROBLEM = {
 	name: "Test Problem",

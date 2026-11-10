@@ -4,7 +4,7 @@ import type {
 	RunBudgetInitialState,
 	RunBudgetLimits,
 	RunBudgetSnapshot,
-} from "../types/run-budget.ts";
+} from "../contracts/run-budget.ts";
 
 /** Hierarchical run accounting behind one small decision interface. */
 export class RunBudgetController {

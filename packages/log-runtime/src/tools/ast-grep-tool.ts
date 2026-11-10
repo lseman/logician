@@ -11,7 +11,7 @@
 
 import * as path from "node:path";
 import type { Tool } from "@logician/log-core";
-import { ensureInsideCwd, resolvePath } from "../shared/path-utils.js";
+import { ensureInsideCwd, resolvePath } from "../utilities/path-utils.ts";
 import { type AstMatch, queryAstPattern } from "./support/ast-grep.js";
 
 const MAX_MATCHES = 100;

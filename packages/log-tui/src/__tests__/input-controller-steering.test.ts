@@ -1,6 +1,6 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
-import { isCtrlE } from "../app/input-controller.ts";
+import { isCtrlE } from "../application/controllers/input.ts";
 
 void test("Ctrl+E recognizes bare CAN and CSI-u encodings", () => {
 	assert.equal(isCtrlE("\x05"), true);

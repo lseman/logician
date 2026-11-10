@@ -11,7 +11,8 @@ export {
 	pruneHistoricalToolOutputs,
 	shakeCompaction,
 } from "@logician/log-compaction";
-export { resolveAgentSettings } from "./config/agent-settings.ts";
+export type { AbortResult } from "./agent/types.ts";
+export { resolveAgentSettings } from "./configuration/agent-settings.ts";
 export {
 	AdaptiveContextController,
 	type AdaptiveContextControllerOptions,
@@ -20,6 +21,55 @@ export {
 	type AdaptiveContextRequest,
 	type ContextOutcome,
 } from "./context/adaptive-context-controller.ts";
+export type { AcceptanceConfig } from "./contracts/acceptance.ts";
+export {
+	type AgentConfig,
+	type AgentModelConfig,
+	cycleInferenceMode,
+	DEFAULT_INFERENCE_MODE,
+	DEFAULT_TRUNCATION,
+	getInferenceMode,
+	INFERENCE_MODE_ORDER,
+	INFERENCE_MODES,
+	type InferenceMode,
+	isValidInferenceMode,
+	type QueueMode,
+	THINKING_FORMATS,
+	THINKING_LEVELS,
+	type ThinkingFormat,
+	type ThinkingLevel,
+	type TruncationConfig,
+	VALID_TOOL_EXECUTION,
+	type WebSearchConfig,
+} from "./contracts/config.ts";
+export type {
+	AgentEvent,
+	AgentHooks,
+	AskUserContext,
+	CompactableMessage,
+	GetToolChoiceContext,
+	Message,
+	MutationReceipt,
+	SoftToolRequirement,
+	SoftToolRequirementState,
+	Tool,
+	ToolCall,
+	ToolChoiceDirective,
+	ToolContext,
+	ToolResult,
+} from "./contracts/messages.ts";
+// TTSR (Time-Traveling Stream Rules) types
+export type {
+	JudgedCandidate,
+	TtsrBridgeSettings,
+	TtsrInjectionEntry,
+	TtsrMatchContext,
+	TtsrMatchSource,
+	TtsrOutput,
+	TtsrRule,
+	TtsrScope,
+	TtsrSettings,
+} from "./contracts/rules.ts";
 export {
 	EventJournal,
 	type EventJournalEntry,
@@ -29,6 +79,12 @@ export {
 	type JournalEvent,
 } from "./events/event-journal.ts";
 export type { HarnessPhase } from "./events/runtime-state.ts";
+export {
+	type RunAgentLoopConfig,
+	type RunAgentLoopContext,
+	runAgentLoop,
+	STEERING_INTERRUPT_SUMMARY,
+} from "./execution/agent-loop.ts";
 export { loadExtensions } from "./extensions/loader.ts";
 export { ExtensionRunner } from "./extensions/runner.ts";
 // Public contracts for native Logician extensions.
@@ -52,7 +108,6 @@ export {
 	TextLoopDetector,
 	type TextLoopDetectorOptions,
 } from "./guards/text-loop-detector.ts";
-export type { AbortResult } from "./harness/types.ts";
 export {
 	type CancellationCleanup,
 	CancellationError,
@@ -61,11 +116,11 @@ export {
 	type CancellationScopeOptions,
 } from "./lifecycle/cancellation-scope.ts";
 export {
-	type RunAgentLoopConfig,
-	type RunAgentLoopContext,
-	runAgentLoop,
-	STEERING_INTERRUPT_SUMMARY,
-} from "./loop/agent-harness.ts";
+	type CustomSessionEntry,
+	type SessionEntry,
+	SessionRegistry,
+	SessionStore,
+} from "./persistence/session-store.ts";
 export type {
 	NamedAgentStopPolicy,
 	StopPolicy,
@@ -78,7 +133,7 @@ export type {
 	GenerateOptions,
 	LLMBackend,
 	LLMResponse,
-} from "./provider/backend.ts";
+} from "./providers/backend.ts";
 export {
 	BackendError,
 	classifyHttpError,
@@ -87,7 +142,7 @@ export {
 	normalizeProviderMessages,
 	OpenAIBackend,
 	parseProviderUsage,
-} from "./provider/backend.ts";
+} from "./providers/backend.ts";
 // ── Host embedding surface (formerly @logician/log-core/runtime) ──────────────
 export {
 	createAssistantMessage,
@@ -97,22 +152,30 @@ export {
 	estimateChatPayloadTokensHeuristic,
 	estimateTokens,
 	estimateTokensHeuristic,
-} from "./provider/messages.ts";
+} from "./providers/messages.ts";
 export {
 	OpenAIChatCompletionsAdapter,
 	type ProviderAdapter,
 	type ProviderRequestContext,
-} from "./provider/provider-adapter.ts";
+} from "./providers/provider-adapter.ts";
 export {
 	parseTextToolCalls,
 	stripTextToolCalls,
-} from "./provider/text-tool-calls.ts";
+} from "./providers/text-tool-calls.ts";
 export {
-	type CustomSessionEntry,
-	type SessionEntry,
-	SessionRegistry,
-	SessionStore,
-} from "./session/session-store.ts";
+	BUILTIN_RULES,
+	getBuiltInRuleByName,
+	isBuiltInRule,
+} from "./rules/built-in-rules.ts";
+export {
+	buildJudgeRequest,
+	JUDGED_CONTENT_MAX_CHARS,
+	judgeRules,
+	parseJudgeVerdicts,
+	type TtsrJudge,
+} from "./rules/judge.ts";
+export { RuleLoader } from "./rules/rule-loader.ts";
+export { TtsrManager } from "./rules/ttsr-manager.ts";
 export {
 	type BashDebugEntry,
 	clearBashDebugger,
@@ -121,66 +184,3 @@ export {
 	setBashDebugger,
 } from "./tools/bash-debugger.ts";
 export { ToolRegistry } from "./tools/registry.ts";
-export {
-	BUILTIN_RULES,
-	getBuiltInRuleByName,
-	isBuiltInRule,
-} from "./ttsr/built-in-rules.ts";
-export {
-	buildJudgeRequest,
-	JUDGED_CONTENT_MAX_CHARS,
-	judgeRules,
-	parseJudgeVerdicts,
-	type TtsrJudge,
-} from "./ttsr/judge.ts";
-export { RuleLoader } from "./ttsr/rule-loader.ts";
-export { TtsrManager } from "./ttsr/ttsr-manager.ts";
-export type { AcceptanceConfig } from "./types/acceptance.ts";
-export {
-	type AgentConfig,
-	type AgentModelConfig,
-	cycleInferenceMode,
-	DEFAULT_INFERENCE_MODE,
-	DEFAULT_TRUNCATION,
-	getInferenceMode,
-	INFERENCE_MODE_ORDER,
-	INFERENCE_MODES,
-	type InferenceMode,
-	isValidInferenceMode,
-	type QueueMode,
-	THINKING_FORMATS,
-	THINKING_LEVELS,
-	type ThinkingFormat,
-	type ThinkingLevel,
-	type TruncationConfig,
-	VALID_TOOL_EXECUTION,
-	type WebSearchConfig,
-} from "./types/config.ts";
-export type {
-	AgentEvent,
-	AgentHooks,
-	AskUserContext,
-	CompactableMessage,
-	GetToolChoiceContext,
-	Message,
-	MutationReceipt,
-	SoftToolRequirement,
-	SoftToolRequirementState,
-	Tool,
-	ToolCall,
-	ToolChoiceDirective,
-	ToolContext,
-	ToolResult,
-} from "./types/messages.ts";
-// TTSR (Time-Traveling Stream Rules) types
-export type {
-	JudgedCandidate,
-	TtsrBridgeSettings,
-	TtsrInjectionEntry,
-	TtsrMatchContext,
-	TtsrMatchSource,
-	TtsrOutput,
-	TtsrRule,
-	TtsrScope,
-	TtsrSettings,
-} from "./types/ttsr.ts";

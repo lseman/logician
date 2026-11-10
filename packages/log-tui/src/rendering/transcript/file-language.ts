@@ -1,6 +1,15 @@
 const EXTENSION_LANGUAGES: Record<string, string> = {
 	ts: "typescript",
 	tsx: "tsx",
+	mts: "typescript",
+	cts: "typescript",
+	mjs: "javascript",
+	cjs: "javascript",
+	nix: "nix",
+	cmake: "cmake",
+	graphql: "graphql",
+	gql: "graphql",
+	svg: "xml",
 	js: "javascript",
 	jsx: "jsx",
 	py: "python",
@@ -47,6 +56,17 @@ export function detectLanguage(
 	filePath: string | undefined,
 ): string | undefined {
 	if (!filePath) return undefined;
-	const extension = filePath.split(".").pop()?.toLowerCase();
+	const name = filePath.split(/[\\/]/).at(-1)?.toLowerCase() ?? "";
+	const names: Record<string, string> = {
+		dockerfile: "dockerfile",
+		containerfile: "dockerfile",
+		makefile: "makefile",
+		gnumakefile: "makefile",
+		"cmakelists.txt": "cmake",
+		".gitignore": "plaintext",
+		".env": "ini",
+	};
+	if (names[name]) return names[name];
+	const extension = name.split(".").pop();
 	return extension ? EXTENSION_LANGUAGES[extension] : undefined;
 }

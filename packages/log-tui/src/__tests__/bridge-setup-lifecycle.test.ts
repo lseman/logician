@@ -3,7 +3,7 @@ import { RuntimeEventBus } from "@logician/log-runtime/application";
 import {
 	type BridgeEventHandlerCtx,
 	setupBridge,
-} from "../app/bridge-event-handler.ts";
+} from "../application/events.ts";
 
 test("disposing bridge setup suppresses subscriptions and late initialization", async () => {
 	const events = new RuntimeEventBus();

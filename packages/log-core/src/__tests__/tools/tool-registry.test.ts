@@ -321,3 +321,50 @@ void test("search_tools with no match reports remaining available tools", async 
 	assert.match(result.content, /No matching tools/);
 	assert.match(result.content, /playwright_screenshot/);
 });
+
+void test("ranked tool search loads only the best matches and can rediscover a loaded tool", async () => {
+	const registry = new ToolRegistry();
+	for (let index = 0; index < 100; index++)
+		registry.register(
+			makeTool({
+				name: `noise_${index}`,
+				description: "Search unrelated records",
+				origin: { kind: "mcp", server: "noise", tool: `tool_${index}` },
+			}),
+		);
+	registry.register(
+		makeTool({
+			name: "github_search_issues",
+			description: "Find GitHub issues",
+			origin: { kind: "mcp", server: "github", tool: "search_issues" },
+		}),
+	);
+	const first = await registry.execute(
+		call("search_tools", { query: "github issues", limit: 1 }),
+	);
+	assert.match(first.content, /github_search_issues/);
+	const names = registry
+		.toToolDefinitions()
+		.map(def => (def.function as { name: string }).name);
+	assert.deepEqual(
+		names.sort(),
+		["github_search_issues", "search_tools"].sort(),
+	);
+	const again = await registry.execute(
+		call("search_tools", { query: "github issues", limit: 1 }),
+	);
+	assert.equal(again.content, first.content);
+	registry.unregister("github_search_issues");
+	assert.equal(registry.resolveDeferredTools("github issues").length, 0);
+});
+
+void test("non-MCP tools can defer schemas while remaining valid execution targets", async () => {
+	const registry = new ToolRegistry();
+	registry.register({ ...makeTool({ name: "device" }), deferred: true });
+	assert.equal(registry.toToolDefinitions().length, 1);
+	const result = await registry.execute(call("device", {}));
+	assert.notEqual(result.isError, true);
+	assert.equal(result.content, "ok");
+	assert.equal(registry.resolveDeferredTools("device").length, 1);
+	assert.equal(registry.toToolDefinitions().length, 2);
+});

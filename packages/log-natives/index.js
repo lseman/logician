@@ -717,3 +717,5 @@ module.exports.GrepOutputMode = nativeBinding.GrepOutputMode
 module.exports.minimizeBashOutput = nativeBinding.minimizeBashOutput
 module.exports.search = nativeBinding.search
 module.exports.structuredPatchHunks = nativeBinding.structuredPatchHunks
+module.exports.renderSnapcompactPng = nativeBinding.renderSnapcompactPng
+module.exports.snapcompactSupportedChars = nativeBinding.snapcompactSupportedChars

@@ -6,73 +6,59 @@ import { BOLD, RESET, visibleWidth } from "../../../terminal/core.ts";
 import { theme } from "../../../terminal/theme.ts";
 import { ImageComponent } from "../../image.ts";
 import { parseInlineImageFromLine } from "../../image-parser.ts";
-import { highlight, highlightAuto } from "../highlight.ts";
+import {
+	type CodeFence,
+	closesCodeFence,
+	codeFenceContent,
+	openCodeFence,
+} from "../code-fence.ts";
 import { wrapText } from "../layout.ts";
+import { renderCodeBlock } from "./code-block.ts";
 
 const ESC = "\u001b";
 
 import {
 	escapeMarkdownTableCell,
-	extractLangFromFence,
 	formatJsonLine,
 	renderInline,
 	renderMarkdownLine,
 } from "../text-utils.ts";
 
-// The runtime caches parsing; apply the current palette on every render so
-// switching themes never reuses stale syntax colors.
-function cachedHighlight(content: string, lang: string | null): string {
-	try {
-		return lang ? highlight(content, lang).value : highlightAuto(content).value;
-	} catch {
-		return theme.fg("mdCodeBlock", content);
-	}
-}
-
 export function renderMarkdownLines(
 	text: string,
 	maxLen: number,
-	_streaming: boolean,
+	streaming: boolean,
 	baseColor = theme.fg("assistantText", ""),
 	firstLinePrefix = "",
 	_imageBudget?: unknown,
 ): string[] {
 	const lines: string[] = [];
 	const rawLines = text.split("\n");
-	let inCodeBlock = false;
-	let codeContent = "";
-	let codeBlockLang: string | null = null;
+	let fence: CodeFence | undefined;
+	let codeContent: string[] = [];
 	let prevEmptyLine = false;
 
 	for (let li = 0; li < rawLines.length; li++) {
 		const rawLine = rawLines[li];
 
-		if (rawLine.startsWith("```")) {
-			if (inCodeBlock) {
-				// Flush code block — use cached highlight when content unchanged
-				const lang = codeBlockLang || null;
-				const renderedCode = cachedHighlight(codeContent, lang);
-				const bar = theme.fg("mdCodeBlockBorder", "│");
-				for (const cl of renderedCode.split("\n")) {
-					lines.push(`  ${bar} ${cl}`);
-				}
-				lines.push(`  ${theme.fg("mdCodeBlockBorder", "└─")}`);
-
-				codeContent = "";
-				codeBlockLang = null;
-				inCodeBlock = false;
-			} else {
-				inCodeBlock = true;
-				codeBlockLang = extractLangFromFence(rawLine);
+		if (fence) {
+			if (closesCodeFence(rawLine, fence)) {
 				lines.push(
-					theme.fg("mdCodeBlockBorder", `  ┌─ ${codeBlockLang || "code"}`),
+					...renderCodeBlock(codeContent, {
+						width: maxLen,
+						language: fence.language,
+						closed: true,
+						streaming,
+					}),
 				);
-			}
+				fence = undefined;
+				codeContent = [];
+			} else codeContent.push(codeFenceContent(rawLine, fence));
 			continue;
 		}
-
-		if (inCodeBlock) {
-			codeContent += (codeContent ? "\n" : "") + rawLine;
+		const opening = openCodeFence(rawLine);
+		if (opening) {
+			fence = opening;
 			continue;
 		}
 
@@ -164,15 +150,15 @@ export function renderMarkdownLines(
 		}
 	}
 
-	if (inCodeBlock && codeContent) {
-		// Streaming code block — also cached so repeated renders of the
-		// same partial content skip re-highlighting.
-		const renderedCode = cachedHighlight(codeContent, codeBlockLang);
-		const bar = theme.fg("mdCodeBlockBorder", "│");
-		for (const cl of renderedCode.split("\n")) {
-			lines.push(`  ${bar} ${cl}`);
-		}
-	}
+	if (fence)
+		lines.push(
+			...renderCodeBlock(codeContent, {
+				width: maxLen,
+				language: fence.language,
+				closed: false,
+				streaming,
+			}),
+		);
 
 	return lines;
 }

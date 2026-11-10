@@ -13,7 +13,10 @@ import time
 def drain(master, output, duration):
     deadline = time.monotonic() + duration
     while time.monotonic() < deadline:
-        ready, _, _ = select.select([master], [], [], min(0.05, deadline - time.monotonic()))
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        ready, _, _ = select.select([master], [], [], min(0.05, remaining))
         if not ready:
             continue
         try:

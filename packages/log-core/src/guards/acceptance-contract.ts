@@ -1,3 +1,10 @@
+import {
+	type AcceptanceVerificationResult,
+	runAcceptanceVerification,
+} from "./verification-process.ts";
+
+export type { AcceptanceVerificationResult } from "./verification-process.ts";
+
 // ── Acceptance Contract ───────────────────────────────────────────────────
 // Outcome verification via deterministic commands and stop rules.
 // Self-reporting removed — the model does not reliably self-assess.
@@ -7,7 +14,7 @@ import type {
 	AcceptanceConfig,
 	AcceptanceCriterion,
 	AcceptanceVerification,
-} from "../types/acceptance.ts";
+} from "../contracts/acceptance.ts";
 
 type AcceptanceLevel = "none" | "verified";
 
@@ -26,12 +33,6 @@ export interface AcceptanceLedger {
 		result: "passed" | "failed";
 		summary?: string | undefined;
 	}>;
-}
-
-export interface AcceptanceVerificationResult {
-	command: string;
-	result: "passed" | "failed";
-	summary?: string | undefined;
 }
 
 export function formatVerificationRepair(
@@ -112,58 +113,11 @@ export async function verifyAcceptanceCommands(
 	resolved: ResolvedAcceptance,
 	options: { cwd?: string | undefined; signal?: AbortSignal | undefined } = {},
 ): Promise<AcceptanceVerificationResult[]> {
-	if (!resolved.verify.length) return [];
-	const { execFile } = await import("node:child_process");
-	const { promisify } = await import("node:util");
-	const execFileAsync = promisify(execFile);
-
 	return Promise.all(
-		resolved.verify.map(
-			verification =>
-				new Promise<AcceptanceVerificationResult>(resolve => {
-					const timeout = verification.timeoutMs ?? 30_000;
-					const timeoutId = setTimeout(() => {
-						resolve({
-							command: verification.command,
-							result: "failed",
-							summary: `Timeout after ${timeout}ms`,
-						});
-					}, timeout);
-					if (options.signal?.aborted) {
-						clearTimeout(timeoutId);
-						resolve({
-							command: verification.command,
-							result: "failed",
-							summary: "Aborted",
-						});
-						return;
-					}
-
-					execFileAsync("bash", ["-c", verification.command], {
-						cwd: verification.cwd ?? options.cwd,
-						timeout,
-						maxBuffer: 1024 * 1024,
-					}).then(
-						(output: { stdout?: string; stderr?: string }) => {
-							clearTimeout(timeoutId);
-							resolve({
-								command: verification.command,
-								result: "passed",
-								summary: (output.stdout ?? "").trim().slice(0, 500),
-							});
-						},
-						(error: NodeJS.ErrnoException) => {
-							clearTimeout(timeoutId);
-							resolve({
-								command: verification.command,
-								result: verification.allowFailure ? "passed" : "failed",
-								summary: error.message.slice(0, 500),
-							});
-						},
-					);
-				}),
+		resolved.verify.map(verification =>
+			runAcceptanceVerification(verification, options),
 		),
-	).then(results => results.flat());
+	);
 }
 
 export function validateAcceptanceInput(config: AcceptanceConfig): string[] {

@@ -38,6 +38,17 @@ export type ThemeColor =
 	| "inlineCode"
 	| "mdQuote"
 	| "mdListBullet"
+	// Syntax highlighting
+	| "syntaxKeyword"
+	| "syntaxString"
+	| "syntaxComment"
+	| "syntaxNumber"
+	| "syntaxFunction"
+	| "syntaxType"
+	| "syntaxConstant"
+	| "syntaxOperator"
+	| "syntaxPunctuation"
+	| "syntaxAttribute"
 	// Tool display
 	| "toolTitle"
 	| "toolRunning"
@@ -463,6 +474,16 @@ function buildThemeFromJson(
 		"selected",
 		"header",
 		"active",
+		"syntaxKeyword",
+		"syntaxString",
+		"syntaxComment",
+		"syntaxNumber",
+		"syntaxFunction",
+		"syntaxType",
+		"syntaxConstant",
+		"syntaxOperator",
+		"syntaxPunctuation",
+		"syntaxAttribute",
 		"jsonKey",
 		"jsonString",
 		"jsonNumber",
@@ -478,6 +499,16 @@ function buildThemeFromJson(
 
 	const bgKeys: ThemeBg[] = ["mdCodeBlockBg", "toolBlockBg"];
 	const labelFallbacks: Partial<Record<ThemeColor, ThemeColor>> = {
+		syntaxKeyword: "jsonKeyword",
+		syntaxString: "jsonString",
+		syntaxComment: "dim",
+		syntaxNumber: "jsonNumber",
+		syntaxFunction: "jsonKey",
+		syntaxType: "accent",
+		syntaxConstant: "jsonNumber",
+		syntaxOperator: "jsonPunctuation",
+		syntaxPunctuation: "muted",
+		syntaxAttribute: "jsonKey",
 		userLabel: "accent",
 		responseLabel: "assistantText",
 		reasoningLabel: "thinkingText",

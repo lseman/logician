@@ -59,9 +59,10 @@ Supported paths: `issue://owner/repo` (list open issues),
 Both require a configured GitHub MCP server; they return a diagnostic message
 when unavailable.
 
-The prompt source is `context/system-prompt.md`. After editing it,
-regenerate its embedded TypeScript export with `node scripts/embed-md.mjs` as
-shown in `apps/tui/Makefile`.
+The prompt sources are the Markdown modules in `context/system-prompts/`.
+The registry imports them with Bun’s explicit text loader, so both the default
+and configurable composer use the same content in source and standalone builds.
+Edit those modules directly; no generated prompt copy or extra asset is needed.
 
 ## Reading and device dispatch
 

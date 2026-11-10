@@ -227,9 +227,10 @@ This separation lets you use an autonomous agent with strict permissions or embe
 
 ## Development
 
-Reusable TypeScript modules live under `packages/`; executable front ends live
-under `apps/`. The terminal application is in `packages/log-tui` and consumes the same
-agent and memory modules available to other hosts.
+Workspace packages live under `packages/`. The terminal application is in
+`packages/log-tui`, runtime integration is in `packages/log-runtime`, and the
+reusable engine is in `packages/log-core`. Other hosts can consume the same
+engine and integration modules.
 
 ```bash
 bun install

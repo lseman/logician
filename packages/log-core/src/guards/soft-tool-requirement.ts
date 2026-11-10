@@ -15,7 +15,7 @@ import type {
 	Message,
 	SoftToolRequirement,
 	SoftToolRequirementState,
-} from "../types/messages.ts";
+} from "../contracts/messages.ts";
 
 /** Max consecutive escalations before aborting to avoid an unbounded force loop. */
 export const MAX_ESCALATIONS = 3;
@@ -31,6 +31,7 @@ export class SoftToolRequirementExceededError extends Error {
 }
 
 export class SoftToolRequirementManager {
+	private reminderPending = false;
 	private state: SoftToolRequirementState = {
 		requirement: undefined,
 		escalations: 0,
@@ -47,6 +48,7 @@ export class SoftToolRequirementManager {
 			this.state.requirement.id !== req?.id ||
 			this.state.requirement.toolName !== req?.toolName;
 		if (isNew) {
+			this.reminderPending = req !== undefined;
 			this.state.requirement = req;
 			this.state.escalations = 0;
 		}
@@ -75,7 +77,7 @@ export class SoftToolRequirementManager {
 			: (tc: { name: string; arguments?: Record<string, unknown> }) =>
 					tc.name === requirement.toolName;
 
-		const allSatisfied = toolCalls.length === 0 || toolCalls.every(satisfies);
+		const allSatisfied = toolCalls.length > 0 && toolCalls.every(satisfies);
 
 		if (allSatisfied) {
 			// Reset escalations on compliance
@@ -98,7 +100,8 @@ export class SoftToolRequirementManager {
 	 * Returns undefined if no requirement or already injected.
 	 */
 	getReminder(): Message[] | undefined {
-		if (!this.state.requirement) return undefined;
+		if (!this.state.requirement || !this.reminderPending) return undefined;
+		this.reminderPending = false;
 		return this.state.requirement.reminder;
 	}
 
@@ -119,6 +122,7 @@ export class SoftToolRequirementManager {
 
 	/** Reset all state (call at turn boundary). */
 	reset(): void {
+		this.reminderPending = false;
 		this.state = {
 			requirement: undefined,
 			escalations: 0,

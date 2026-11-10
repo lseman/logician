@@ -1,7 +1,7 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { Transcript } from "@logician/log-runtime/sessions";
-import { LogicianTUI } from "../app/tui.ts";
+import { LogicianTUI } from "../application/tui.ts";
 
 interface CancellationTestTui {
 	cancellationPending: boolean;

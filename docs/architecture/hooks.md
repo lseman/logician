@@ -27,23 +27,34 @@ bus.registerPolicy({
 
 ```mermaid
 graph TD
-    A[User Input] --> B[beforeAgentStart]
-    B --> C[Transform Context]
-    C --> D[beforeProviderRequest]
-    D --> E[LLM Request]
-    E --> F[afterProviderResponse]
-    F --> G{Tool calls?}
-    G -->|Yes| H[beforeToolCall]
-    H --> I[Execute Tool]
-    I --> J[afterToolCall]
-    J --> K[prepareNextTurn]
-    K --> L{More work?}
-    L -->|Yes| D
-    L -->|No| M[shouldStopAfterTurn]
-    M --> N[End]
-    C --> O[beforeCompact]
-    O --> P[Compact]
+    A[Prompt / queued input] --> B[beforeAgentStart]
+    B --> C[Budget gate and turn_start]
+    C --> T[getToolChoice]
+    T --> D[transformContext]
+    D --> E[beforeProviderRequest / beforeProviderPayload]
+    E --> F[Provider request]
+    F --> G[Await afterProviderResponse]
+    G --> H{Tool calls?}
+    H -->|Yes| I[beforeToolCall: rewrites and blocking]
+    I --> J[Permission check and tool execution]
+    J --> K[afterToolCall]
+    K --> L[Context budget maintenance]
+    H -->|No| L
+    L --> M[turn_end]
+    M --> N[Refresh config and prepareNextTurn]
+    N --> O{Steering / required tools / more work?}
+    O -->|Yes| C
+    O -->|No| P[Follow-ups and stop policies]
+    P -->|Queued work| C
+    P -->|Done| Q[Publish canonical history and agent_end]
 ```
+
+Compaction runs at four boundaries: before a prompt when the session threshold
+is exceeded, during context-full recovery, after a turn exceeds its context
+budget, and during proactive turn preparation. Each session path shares the
+compaction settings and lifecycle. Direct kernel callers also receive their
+native `beforeCompact` hook when they do not supply a host compaction executor.
+
 
 ## Available hooks
 
@@ -293,3 +304,118 @@ export default {
 ## Hook execution order
 
 Hooks execute in registration order within each event type. Each hook can return a result that modifies behavior (e.g., short-circuiting tool execution, overriding results).
+
+## Hook and compaction audit
+
+The native start hook returns **additional** messages. The bus passes prior
+additions to later handlers for context, but returns only the additions to the
+loop. Returning the original history would replay it. Named hook bundles use
+per-event identities and roll back if registration fails. `getToolChoice` is a
+run-control hook and participates in composition.
+
+Per-turn hooks receive the run's cancellation signal as their second argument.
+`afterProviderResponse` is awaited before assistant events and tool execution;
+assistant event delivery is awaited before advancing the phase.
+
+The Claude Code adapter uses the [official hook protocol](https://code.claude.com/docs/en/hooks)
+for tool input rewrites, explicit permission requests, blocked prompt submission,
+Stop decisions, and command exit-code decisions. HTTP hooks POST the JSON input.
+A hook's `ask` decision uses the host's permission handler and denies execution
+when no handler is available. Informational Stop context alone does not request
+another turn. Native hooks and the default safeguard hooks remain in the
+composition alongside the compatibility adapter.
+
+Snapcompact is selectable through `compaction.mode: "snapcompact"` or
+`/compact snapcompact`. Its engine skips lossy shake/micro trimming before
+archiving, forwards the rendering switch, and includes retained archive text and
+frame overhead in its estimates. Text-only replay retains the archived middle.
+Regression coverage includes actual PNG rendering and zero model calls.
+
+Hard tool choices now reach the provider and expire after their turn. Soft
+requirements inject one reminder and escalate a premature text-only response;
+they release after compliance. Compaction preserves the active system prompt.
+
+Preparation returns canonical replacement history through the loop's final
+`onContextUpdated` callback. A `prepareNextTurn` result marked `compacted: true`
+is durably checkpointed; the bus preserves that flag through subsequent
+handlers. Persisted messages carry entry identities so compaction can retain
+its tail on resume. Proactive, context-full recovery, and budget-triggered
+compaction share the session's settings and native/Claude lifecycle callbacks.
+
+Frame limits are enforced and report actual omitted characters. Partial PNG
+rendering falls back to retained text. This preserves evidence but can save
+fewer tokens than rendered images; PNG replay requires a model that accepts
+images. The frame geometry and rendering controls survive configuration loading:
+
+```json
+{
+  "compaction": {
+    "enabled": true,
+    "mode": "snapcompact",
+    "frameOptions": { "maxFrames": 8, "cols": 140, "rows": 80, "render": true }
+  }
+}
+```
+
+Tests cover settings-to-runtime mapping, real PNG generation, frame-count
+bounds, partial-render replay, default proactive hooks, emergency compaction
+hooks, and archive/tail restoration from the session journal.
+
+## Claude Code configuration and execution
+
+Compatibility hooks are additive across installed plugins, user settings
+(`~/.claude/settings.json`, or `CLAUDE_CONFIG_DIR/settings.json`), project settings
+(`.claude/settings.json`), and project-local settings
+(`.claude/settings.local.json`). Later settings control `disableAllHooks`; this
+disables compatibility hooks, while native/default hooks keep their own controls.
+Malformed settings are diagnosed independently so a broken source does not
+suppress a valid hook in another source.
+
+The supported events are `SessionStart`, `SessionEnd`, `UserPromptSubmit`,
+`PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `Stop`, `PreCompact`, and
+`PostCompact`. Matchers apply to tool names, startup/end reasons, and compaction
+triggers; they are ignored for events that do not define a matcher. Startup
+commands can run concurrently, but their context is composed in source order.
+The application and session share one startup coordinator. `PostCompact` carries
+the trigger and summary after a successful compaction, not after cancellation.
+
+Command hooks receive JSON stdin, the project working directory, and
+`CLAUDE_PROJECT_DIR`; installed plugin hooks also receive `CLAUDE_PLUGIN_ROOT`.
+HTTP hooks POST the same JSON. Per-turn execution inherits cancellation and
+configured deadlines. Exit-code and JSON blocking decisions are adapted to
+native tool, prompt, and stop behavior; input rewrites still pass through native
+permission checks. Diagnostics from a failed check do not discard later checks.
+
+Prompt checks evaluate `$ARGUMENTS` against the configured model and require a
+JSON verdict such as `{ "ok": true }` or
+`{ "ok": false, "reason": "Run the tests first" }`. Agent checks can additionally
+use available read-only tools for evidence. They run in a separate bounded loop
+without recursively invoking the conversation's hooks. They do not inject the
+check instructions into the conversation. Checks accept an optional `model`;
+prompt checks allow one model turn, agent checks allow up to eight, and both
+honor the hook timeout. These checks use model inference when configured.
+
+This adapter covers Logician's corresponding lifecycle events. Claude-specific
+team, worktree, elicitation, and background-hook lifecycles are not emulated.
+It does not replace Claude Code or claim complete CLI parity.
+
+## Verification
+
+The completion gate is `bun run ci`, including all workspace typechecks, lint,
+the unchanged warning baseline, formatting, dependency/cycle checks, and the full
+test suite. The completed run passed with 1,618 Bun tests and 71 EoH tests,
+zero failures. The behavioral evidence includes:
+
+| Requirement | Regression coverage |
+| --- | --- |
+| Native/default hooks and phase ordering | `hook-bus.test.ts`, `run-snapshots.test.ts`, `agent-session.test.ts` |
+| Claude command/HTTP protocol and cancellation | `hook-protocol.test.ts`, `plugin-executor-cancellation.test.ts` |
+| User/project/local settings and deterministic startup | `hook-settings.test.ts` |
+| Prompt verdicts and agent evidence checks | `hook-evaluator.test.ts` |
+| Snapcompact rendering, frame limits, and fallback | `snapcompact.test.ts`, `snapcompact-engine.test.ts`, `provider-messages.test.ts` |
+| Configuration and durable archive/tail restoration | `settings-schema.test.ts`, `runtime-config.test.ts`, `agent-session.test.ts` |
+
+The design follows pi's additive start-message composition and small execution
+kernel, and oh-my-pi's explicit preparation, steering, and compaction boundaries.
+Reference revisions and the architectural comparison are recorded in
+`docs/design/harness-improvements.md`.

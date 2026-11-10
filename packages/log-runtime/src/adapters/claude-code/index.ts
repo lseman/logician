@@ -8,7 +8,7 @@ export {
 	type ClaudeCodeHookLayer,
 	type ClaudeCodeHookLayerOptions,
 	createClaudeCodeHookLayer,
-} from "./hook-layer.ts";
+} from "./hooks/adapter.ts";
 
 export {
 	buildHookInput,
@@ -19,5 +19,5 @@ export {
 	type HookExecutionResult as ClaudeCodeHookExecutionResult,
 	loadPluginHooks,
 	parseHookResponse,
-} from "./plugin-executor.ts";
-export * from "./plugin-registry.ts";
+} from "./hooks/index.ts";
+export * from "./plugins/registry.ts";

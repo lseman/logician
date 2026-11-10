@@ -82,7 +82,8 @@ export interface Turn {
 	userMessage: UserMessage | null;
 	assistantMessage: AssistantMessage | null;
 	isComplete: boolean;
-	/** Monotonically increasing revision used by the TUI's render cache. */
+	/** Authoritative content revision for managed turns. Every content mutation
+	 * must advance it. Omit it for legacy turns without revision tracking. */
 	contentRevision?: number;
 }
 

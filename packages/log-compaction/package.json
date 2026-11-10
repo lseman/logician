@@ -15,20 +15,20 @@
 			"import": "./src/index.ts"
 		},
 		"./engine": {
-			"types": "./src/engine.ts",
-			"import": "./src/engine.ts"
+			"types": "./src/engine/index.ts",
+			"import": "./src/engine/index.ts"
 		},
 		"./orchestration": {
-			"types": "./src/orchestration.ts",
-			"import": "./src/orchestration.ts"
+			"types": "./src/orchestration/session-compaction.ts",
+			"import": "./src/orchestration/session-compaction.ts"
 		},
 		"./snapcompact": {
 			"types": "./src/snapcompact.ts",
 			"import": "./src/snapcompact.ts"
 		},
 		"./types": {
-			"types": "./src/types.ts",
-			"import": "./src/types.ts"
+			"types": "./src/contracts.ts",
+			"import": "./src/contracts.ts"
 		},
 		"./*": {
 			"types": "./src/*.ts",
@@ -42,8 +42,6 @@
 		"typecheck": "tsc --noEmit"
 	},
 	"dependencies": {
-		"@logician/wire": "workspace:*",
-		"@logician/log-natives": "workspace:*",
 		"@logician/log-snapcompact": "workspace:*"
 	},
 	"devDependencies": {

@@ -25,11 +25,6 @@ const getHeadingStyles = (): Array<{ color: string; deco: string }> => [
 
 // ── Code fence language extraction ────────────────────────────────────────────
 
-export function extractLangFromFence(line: string): string | null {
-	const m = /^```(\w+)/.exec(line.trim());
-	return m ? m[1].toLowerCase() : null;
-}
-
 // ── Embedded reasoning stripping ──────────────────────────────────────────────
 export function stripThinkTags(text: string): string {
 	if (!text?.includes("<think")) return text;

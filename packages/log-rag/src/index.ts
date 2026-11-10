@@ -2,15 +2,15 @@
 // RAG: hybrid search, smart chunking, cross-encoder reranking,
 // query rewriting, context management, and evaluation.
 
-export * from "./chunking.ts";
-export * from "./config.ts";
-export * from "./context.ts";
-export * from "./embedder.ts";
-export * from "./eval.ts";
-export * from "./ingestion.ts";
-export * from "./pipeline/index.ts";
-export * from "./query.ts";
-export * from "./reranker.ts";
-export * from "./retrieval.ts";
-export * from "./store/index.ts";
+export * from "./configuration.ts";
+export * from "./context/budget.ts";
+export * from "./evaluation/metrics.ts";
+export * from "./ingestion/chunking.ts";
+export * from "./ingestion/pipeline.ts";
+export * from "./models/embedder.ts";
+export * from "./models/reranker.ts";
+export * from "./retrieval/pipeline.ts";
+export * from "./retrieval/query.ts";
+export * from "./retrieval/retriever.ts";
+export * from "./storage/index.ts";
 export * from "./types.ts";

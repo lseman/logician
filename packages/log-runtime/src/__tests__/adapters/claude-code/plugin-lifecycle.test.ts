@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import type { AgentConfig } from "@logician/log-core";
-import type { PluginCommandResult } from "../../../adapters/claude-code/plugin-runtime.ts";
+import type { PluginCommandResult } from "../../../adapters/claude-code/runtime.ts";
 import {
 	PluginLifecycle,
 	type PluginResourceHost,
-} from "../../../agent/application/plugin-lifecycle.ts";
+} from "../../../application/services/plugin-lifecycle.ts";
 
 class FakePluginResources implements PluginResourceHost {
 	mcpContext = "<mcp-status>connected</mcp-status>";
@@ -22,7 +22,7 @@ class FakePluginResources implements PluginResourceHost {
 	async injectPrompts(): Promise<void> {}
 }
 
-function createLifecycle(): {
+function createLifecycle(resources = new FakePluginResources()): {
 	lifecycle: PluginLifecycle;
 	config: AgentConfig;
 } {
@@ -38,7 +38,7 @@ function createLifecycle(): {
 		config: () => config,
 		baseSystemPrompt: () => "base prompt",
 		sessionId: () => "session-1",
-		tools: new FakePluginResources(),
+		tools: resources,
 		injectSubagents: async () => {},
 	});
 	return { lifecycle, config };
@@ -89,4 +89,31 @@ describe("PluginLifecycle", () => {
 		lifecycle.refreshContext();
 		expect(config.systemPrompt).toContain("durable context");
 	});
+});
+
+test("reset during resource discovery prevents stale context and later startup stages", async () => {
+	const entered = Promise.withResolvers<void>();
+	const pending = Promise.withResolvers<void>();
+	const resources = new FakePluginResources();
+	let prompts = 0;
+	resources.injectSkillsFromPlugins = async () => {
+		entered.resolve();
+		await pending.promise;
+	};
+	resources.injectPrompts = async () => {
+		prompts++;
+	};
+	const { lifecycle, config } = createLifecycle(resources);
+	config.runtimeHooksEnabled = false;
+	lifecycle.applyContext({ additional_contexts: ["obsolete hook context"] });
+	const old = lifecycle.ensureStarted();
+	await entered.promise;
+	lifecycle.reset({ clearResult: true });
+	lifecycle.refreshContext();
+	const fresh = config.systemPrompt;
+	pending.resolve();
+	await old;
+	expect(config.systemPrompt).toBe(fresh);
+	expect(config.systemPrompt).not.toContain("obsolete hook context");
+	expect(prompts).toBe(0);
 });

@@ -4,7 +4,7 @@ import {
 	extractFunctionName,
 	parseHeuristicOutput,
 	validateCode,
-} from "../src/evaluator.ts";
+} from "../src/evolution/evaluator.ts";
 
 test("parseHeuristicOutput parses XML tags", () => {
 	const raw = `<thought>Best fit strategy</thought>\n<code>\n\`\`\`python\ndef select_bin(item_size, bins):\n    pass\n\`\`\`\n</code>`;

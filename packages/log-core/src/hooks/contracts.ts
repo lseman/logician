@@ -1,7 +1,8 @@
-import type { AgentHooks } from "../types/messages.ts";
+import type { AgentHooks } from "../contracts/messages.ts";
 
 export type RunControlHooks = Pick<
 	AgentHooks,
+	| "getToolChoice"
 	| "prepareNextTurn"
 	| "shouldStopAfterTurn"
 	| "getSteeringMessages"
@@ -30,6 +31,7 @@ export function runControlHooks(
 	if (!hooks) return {};
 	return {
 		prepareNextTurn: hooks.prepareNextTurn,
+		getToolChoice: hooks.getToolChoice,
 		shouldStopAfterTurn: hooks.shouldStopAfterTurn,
 		getSteeringMessages: hooks.getSteeringMessages,
 		getFollowUpMessages: hooks.getFollowUpMessages,

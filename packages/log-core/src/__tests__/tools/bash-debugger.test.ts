@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { OpenAIBackend } from "../../provider/backend.ts";
+import { OpenAIBackend } from "../../providers/backend.ts";
 import {
 	clearBashDebugger,
 	getBashDebuggerReport,

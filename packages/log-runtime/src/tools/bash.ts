@@ -8,16 +8,16 @@ import { constants, access as fsAccess, readFile } from "node:fs/promises";
 import type { Tool, ToolResult } from "@logician/log-core";
 import type { MinimizeResult } from "@logician/log-natives";
 import { ArtifactRegistry } from "../resources/artifact-manager.ts";
-import { defaultTaskManager } from "../shared/background-task-registry.ts";
-import { minimizeBashOutput } from "../shared/minimize.ts";
+import { defaultTaskManager } from "../utilities/background-task-registry.ts";
+import { minimizeBashOutput } from "../utilities/minimize.ts";
 import {
 	getShellConfig,
 	getShellEnv,
 	killProcessTree,
 	trackDetachedChildPid,
 	untrackDetachedChildPid,
-} from "../shared/shell.ts";
-import { defaultPersistentTerminalManager } from "../shared/terminal-pool.ts";
+} from "../utilities/shell.ts";
+import { getPersistentTerminalManager } from "../utilities/terminal-pool.ts";
 import {
 	DEFAULT_MAX_BYTES,
 	DEFAULT_MAX_LINES,
@@ -25,7 +25,7 @@ import {
 	makeUpdateThrottler,
 	OutputAccumulator,
 	type TruncationResult,
-} from "../shared/truncate.ts";
+} from "../utilities/truncate.ts";
 
 const bashSchema = {
 	type: "object",
@@ -263,7 +263,7 @@ export const bash: Tool = {
 		}
 
 		if (parsed.runPersistent) {
-			const res = await defaultPersistentTerminalManager.execute(
+			const res = await getPersistentTerminalManager().execute(
 				parsed.terminalId ?? "default",
 				parsed.command,
 				{
@@ -276,13 +276,12 @@ export const bash: Tool = {
 			return {
 				content: res.content,
 				details: {
+					...res.details,
 					terminalId: res.terminalId,
 					exitCode: res.exitCode,
 					status: res.status,
 				},
-				isError:
-					res.status === "failed" ||
-					(res.exitCode !== 0 && res.exitCode !== null),
+				isError: res.status !== "completed",
 			};
 		}
 
@@ -311,6 +310,14 @@ async function executeSingleCommand(
 	{ command, timeout, waitMsBeforeAsync }: SingleBashArgs,
 	ctx: Parameters<Tool["execute"]>[1],
 ): Promise<CommandExecutionResult> {
+	if (ctx.signal?.aborted) {
+		return {
+			content: "Command aborted",
+			exitCode: null,
+			signal: null,
+			status: "aborted",
+		};
+	}
 	// Resolve shell
 	const { shell, args: shellArgs } = getShellConfig();
 
@@ -327,6 +334,15 @@ async function executeSingleCommand(
 		};
 	}
 
+	// Cancellation may arrive while checking the working directory.
+	if (ctx.signal?.aborted) {
+		return {
+			content: "Command aborted",
+			exitCode: null,
+			signal: null,
+			status: "aborted",
+		};
+	}
 	const shellEnv = getShellEnv(cwd);
 	const output = new OutputAccumulator({ tempFilePrefix: "logician-bash" });
 	const timeoutSeconds = timeout;
@@ -390,6 +406,9 @@ async function executeSingleCommand(
 			asyncTimer = setTimeout(() => {
 				if (!settled) {
 					transitionedToBackground = true;
+					// Transfer stream ownership; the registry appends to this same accumulator.
+					child.stdout?.removeListener("data", handleData);
+					child.stderr?.removeListener("data", handleData);
 					const taskEntry = defaultTaskManager.registerTask({
 						command,
 						cwd,
@@ -436,7 +455,11 @@ async function executeSingleCommand(
 		child.on("error", err => {
 			hasError = true;
 			if (asyncTimer) clearTimeout(asyncTimer);
-			if (transitionedToBackground) return;
+			if (transitionedToBackground) {
+				if (timeoutHandle) clearTimeout(timeoutHandle);
+				ctx.signal?.removeEventListener("abort", onAbort);
+				return;
+			}
 
 			output.finish();
 			if (child.pid) untrackDetachedChildPid(child.pid);
@@ -455,7 +478,11 @@ async function executeSingleCommand(
 		// Handle exit
 		child.on("close", (code, signal) => {
 			if (asyncTimer) clearTimeout(asyncTimer);
-			if (transitionedToBackground) return;
+			if (transitionedToBackground) {
+				if (timeoutHandle) clearTimeout(timeoutHandle);
+				ctx.signal?.removeEventListener("abort", onAbort);
+				return;
+			}
 
 			output.finish();
 			if (child.pid) untrackDetachedChildPid(child.pid);

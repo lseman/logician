@@ -3,16 +3,16 @@
 	"version": "0.1.0",
 	"description": "Local, deterministic context compaction via bitmap PNG frames",
 	"type": "module",
-	"main": "./src/snapcompact.ts",
-	"types": "./src/snapcompact.ts",
+	"main": "./src/index.ts",
+	"types": "./src/index.ts",
 	"files": [
 		"src",
 		"README.md"
 	],
 	"exports": {
 		".": {
-			"types": "./src/snapcompact.ts",
-			"import": "./src/snapcompact.ts"
+			"types": "./src/index.ts",
+			"import": "./src/index.ts"
 		},
 		"./native": {
 			"types": "./src/native.ts",

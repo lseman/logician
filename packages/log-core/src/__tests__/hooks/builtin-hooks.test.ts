@@ -3,15 +3,15 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import type { Message } from "../../contracts/messages.ts";
 import { LoopDetector } from "../../guards/loop-detector.ts";
 import {
 	buildBuiltinHooks,
 	COMPACTION_COOLDOWN_TURNS,
 	rewriteCommandWithRtk,
-} from "../../hooks/builtin/builtin-hooks.ts";
+} from "../../hooks/defaults/builtin-hooks.ts";
 import { HarnessInterventionController } from "../../policy/intervention-controller.ts";
 import { ProgressTracker } from "../../policy/progress-tracker.ts";
-import type { Message } from "../../types/messages.ts";
 
 // Capture the real PATH once at module load so cleanup always restores the
 // true original value, even when other tests mutate process.env.PATH.
@@ -440,4 +440,17 @@ void test("changed batches and tool-less turns do not inject a loop redirect", a
 		hadToolCalls: false,
 	});
 	assert.equal(plain, undefined);
+});
+
+void test("omitted execution profile does not enable autonomous follow-ups", () => {
+	const hooks = buildBuiltinHooks({
+		config: {
+			baseUrl: "http://fake",
+			model: "fake",
+			continuationEnabled: true,
+		},
+		contextWindowTokens: () => 4096,
+		toolDefs: () => [],
+	});
+	assert.equal(hooks.getFollowUpMessages, undefined);
 });

@@ -22,11 +22,9 @@ import {
 	sanitizeTerminalValue,
 } from "../../terminal-sanitize.ts";
 import { detectLanguage } from "../file-language.ts";
-import { highlight, highlightAuto } from "../highlight.ts";
 import { wrapText } from "../layout.ts";
 import {
 	compactText,
-	diffLineColor,
 	extractPostEditDiagnostics,
 	formatDurationMs,
 	hyperlinkedFilePath,
@@ -39,6 +37,7 @@ import {
 	stripInternalHookGuidance,
 } from "../text-utils.ts";
 import { truncateText, withTruncationMarker } from "./content.ts";
+import { renderCodeDiff } from "./diff.ts";
 import type { RenderCtx, SanitizedStringCache } from "./tool-context.ts";
 
 export type { RenderCtx, SanitizedToolCache } from "./tool-context.ts";
@@ -845,47 +844,11 @@ function renderDiffBlock(
 	width: number,
 	language?: string,
 ): string[] {
-	if (!diff.trim()) return [`${DIM}(no diff)${RESET}`];
-	const rawLines = truncateText(diff, ctx.maxMessageLength).split("\n");
-	const lines: string[] = [];
-
-	for (const raw of rawLines) {
-		const color = diffLineColor(raw);
-		const content = raw.length ? raw.replace(/\t/g, "    ") : " ";
-
-		// Keep the diff marker in its semantic color, but highlight the code
-		// after it with the grammar selected from the edited file's path.
-		if (
-			(raw.startsWith("+") && !raw.startsWith("+++")) ||
-			(raw.startsWith("-") && !raw.startsWith("---"))
-		) {
-			const prefix = raw[0];
-			const codeText = raw.slice(1).replace(/\t/g, "    ");
-			try {
-				const highlighted = language
-					? highlight(codeText, language)
-					: highlightAuto(codeText);
-				if (highlighted.value && highlighted.value !== codeText) {
-					if (visibleWidth(content) <= width) {
-						lines.push(`${color}${prefix}${RESET}${highlighted.value}`);
-						continue;
-					}
-				}
-			} catch {
-				// No highlighting available, fall through to plain rendering.
-			}
-		}
-
-		if (visibleWidth(content) <= width) {
-			lines.push(`${color}${content}${RESET}`);
-		} else {
-			for (const wrapped of wrapText(content, width)) {
-				lines.push(`${color}${wrapped}${RESET}`);
-			}
-		}
-	}
-
-	return lines;
+	return renderCodeDiff(
+		truncateText(diff, ctx.maxMessageLength),
+		width,
+		language,
+	);
 }
 
 function stripInternalMarkers(text: string): string {

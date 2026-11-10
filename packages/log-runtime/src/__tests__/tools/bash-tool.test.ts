@@ -1,5 +1,6 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
+import { getEventListeners } from "node:events";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -185,4 +186,92 @@ void test("bash preserves documented alias support and reports execution failure
 	if (typeof failure === "string") return;
 	assert.equal(failure.isError, true);
 	assert.equal(failure.details?.exitCode, 7);
+});
+
+void test("already aborted bash commands never create their side effect", async () => {
+	const { existsSync, rmSync } = await import("node:fs");
+	const cwd = mkdtempSync(join(tmpdir(), "logician-aborted-bash-"));
+	try {
+		const result = await bash.execute(
+			{ command: "touch should-not-exist" },
+			{ cwd, signal: AbortSignal.abort() },
+		);
+		assert.equal(typeof result, "object");
+		if (typeof result === "string") return;
+		assert.equal(result.details?.status, "aborted");
+		assert.equal(result.isError, true);
+		assert.equal(existsSync(join(cwd, "should-not-exist")), false);
+	} finally {
+		rmSync(cwd, { recursive: true, force: true });
+	}
+});
+
+void test("background handoff captures each chunk once and releases abort listener on exit", async () => {
+	const { defaultTaskManager } = await import(
+		"../../utilities/background-task-registry.ts"
+	);
+	const { writeFileSync, rmSync } = await import("node:fs");
+	const cwd = mkdtempSync(join(tmpdir(), "logician-bash-handoff-"));
+	const controller = new AbortController();
+	let taskId: string | undefined;
+	try {
+		const result = await bash.execute(
+			{
+				command:
+					"while [ ! -f release ]; do sleep 0.01; done; printf unique-background-output",
+				waitMsBeforeAsync: 10,
+				timeout: 5,
+			},
+			{ cwd, signal: controller.signal },
+		);
+		assert.equal(typeof result, "object");
+		if (typeof result === "string") return;
+		taskId = result.details?.taskId as string;
+		const task = defaultTaskManager.getTask(taskId);
+		assert.ok(task);
+		const closed = new Promise<void>(resolve =>
+			task.child.once("close", () => resolve()),
+		);
+		writeFileSync(join(cwd, "release"), "");
+		await closed;
+		assert.equal(task.output.snapshot().content, "unique-background-output");
+		assert.equal(getEventListeners(controller.signal, "abort").length, 0);
+	} finally {
+		controller.abort();
+		rmSync(cwd, { recursive: true, force: true });
+	}
+}, 10000);
+
+void test("aborting a running bash command settles after terminating its process group", async () => {
+	const controller = new AbortController();
+	const result = await bash.execute(
+		{ command: "sleep 60 & printf ready; wait", timeout: 5 },
+		{
+			cwd: process.cwd(),
+			signal: controller.signal,
+			onUpdate: output => {
+				if (output.includes("ready")) controller.abort();
+			},
+		},
+	);
+	assert.equal(typeof result, "object");
+	if (typeof result === "string") return;
+	assert.equal(controller.signal.aborted, true);
+	assert.equal(result.details?.status, "aborted");
+	assert.equal(result.isError, true);
+}, 3000);
+
+void test("persistent bash cancellation is an error result", async () => {
+	const result = await bash.execute(
+		{
+			command: "printf should-not-run",
+			runPersistent: true,
+			terminalId: "pre-cancelled-tool",
+		},
+		{ cwd: process.cwd(), signal: AbortSignal.abort() },
+	);
+	assert.equal(typeof result, "object");
+	if (typeof result === "string") return;
+	assert.equal(result.details?.status, "aborted");
+	assert.equal(result.isError, true);
 });

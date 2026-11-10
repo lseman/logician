@@ -4,7 +4,7 @@ import {
 	parseJsonWithComments,
 	parseJsonWithCommentsSafe,
 	stripJsonComments,
-} from "../../shared/json-utils.ts";
+} from "../../utilities/json-utils.ts";
 
 function describe(_name: string, fn: () => void) {
 	fn();

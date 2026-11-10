@@ -15,19 +15,21 @@
 //
 // Credential-like values are always redacted.
 
-import type { RuntimeSettingsPatch } from "../agent/types.ts";
-import { validateConfig } from "../config/config.ts";
-import type { ConfigProvenance } from "../config/config-provenance.ts";
+import { CancellationScope } from "@logician/log-core/lifecycle/cancellation-scope";
+import type { RuntimeSettingsPatch } from "../application/types.ts";
+import { validateConfig } from "../configuration/config.ts";
+import type { ConfigProvenance } from "../configuration/config-provenance.ts";
 import {
 	SETTINGS_SCHEMA,
 	type SettingSpec,
-} from "../config/settings-schema.ts";
+} from "../configuration/settings-schema.ts";
 import type {
 	InternalResource,
 	InternalUrl,
 	ProtocolHandler,
 	SchemeHost,
 	UrlCompletion,
+	WriteContext,
 } from "./types.ts";
 
 export const CFG_URL_PREFIX = "cfg://";
@@ -73,12 +75,17 @@ export interface CfgHost {
 		config: Record<string, unknown>;
 		provenance: ConfigProvenance;
 	};
+	/** Current live settings, keyed by dotted configuration path. */
+	liveValues?(): Readonly<Record<string, unknown>>;
 	/** Apply a runtime patch to the live session. */
 	applyLive(patch: RuntimeSettingsPatch): void;
 	/** Persist a dotted config path to the global config; false on failure. */
 	save(path: string, value: unknown): boolean;
 	/** Ask the user to approve a change. Dismissal must resolve `deny`. */
-	approve(request: CfgChangeRequest): Promise<CfgApproval>;
+	approve(
+		request: CfgChangeRequest,
+		signal?: AbortSignal,
+	): Promise<CfgApproval>;
 }
 
 /**
@@ -305,8 +312,8 @@ export class CfgProtocolHandler implements ProtocolHandler {
 	readonly #host: CfgHost;
 	/** Session-scoped overrides written through cfg:// (effective until restart). */
 	readonly #overrides = new Map<string, unknown>();
-	/** Tail of the approval chain: concurrent writes prompt one at a time. */
-	#approvalQueue: Promise<unknown> = Promise.resolve();
+	/** Serialize state snapshots, approval, and commit as one write transaction. */
+	#writeQueue: Promise<unknown> = Promise.resolve();
 	/** "Allow for this session" grant; `save` extends it to persisted writes. */
 	#grant: { save: boolean } | undefined;
 
@@ -340,7 +347,30 @@ export class CfgProtocolHandler implements ProtocolHandler {
 		};
 	}
 
-	async write(url: InternalUrl, content: string): Promise<string> {
+	async write(
+		url: InternalUrl,
+		content: string,
+		context: WriteContext = {},
+	): Promise<string> {
+		const scope = new CancellationScope({
+			operation: "configuration write",
+			parent: context.signal,
+		});
+		return scope.run(signal => {
+			const operation = this.#writeQueue.then(() =>
+				this.#applyWrite(url, content, signal),
+			);
+			this.#writeQueue = operation.catch(() => undefined);
+			return operation;
+		});
+	}
+
+	async #applyWrite(
+		url: InternalUrl,
+		content: string,
+		signal: AbortSignal,
+	): Promise<string> {
+		signal.throwIfAborted();
 		const { segments, save } = parseCfgTarget(url);
 		const { path, leaf } = resolveSegments(segments);
 		if (!leaf) {
@@ -373,7 +403,7 @@ export class CfgProtocolHandler implements ProtocolHandler {
 		if (!save && Bun.deepEquals(previous, value)) {
 			return `${leaf} is already ${formatValue(leaf, value)}; nothing changed.`;
 		}
-		const source = view.source(leaf);
+		const source = view.baseSource(leaf);
 		const shadowedBy =
 			save && (source === "project" || source === "env")
 				? SOURCE_LABELS[source]
@@ -385,12 +415,11 @@ export class CfgProtocolHandler implements ProtocolHandler {
 			save,
 			shadowedBy,
 		};
-		const decision = this.#approvalQueue.then(() => this.#decide(request));
-		this.#approvalQueue = decision.catch(() => undefined);
-		if ((await decision) === "deny") {
+		if ((await this.#decide(request, signal)) === "deny") {
 			return `The user declined changing ${leaf} (${request.previous} → ${request.value}). It is unchanged; don't retry unless they ask.`;
 		}
 
+		signal.throwIfAborted();
 		if (save && !this.#host.save(leaf, value)) {
 			throw new Error(`Failed to save ${leaf} to the global config.`);
 		}
@@ -433,10 +462,21 @@ export class CfgProtocolHandler implements ProtocolHandler {
 
 	// ── Internals ────────────────────────────────────────────────────────────
 
-	async #decide(request: CfgChangeRequest): Promise<CfgApproval> {
+	async #decide(
+		request: CfgChangeRequest,
+		signal: AbortSignal,
+	): Promise<CfgApproval> {
+		signal.throwIfAborted();
 		const grant = this.#grant;
 		if (grant && (grant.save || !request.save)) return "once";
-		const answer = await this.#host.approve(request);
+		const scope = new CancellationScope({
+			operation: "configuration approval",
+			parent: signal,
+		});
+		const answer = await scope.run(parent =>
+			this.#host.approve(request, parent),
+		);
+		signal.throwIfAborted();
 		if (answer === "session") {
 			this.#grant = { save: request.save || (grant?.save ?? false) };
 		}
@@ -447,24 +487,38 @@ export class CfgProtocolHandler implements ProtocolHandler {
 	#view(): {
 		value: (key: string) => unknown;
 		source: (key: string) => CfgSource;
+		baseSource: (key: string) => CfgSource;
 	} {
 		const { config, provenance } = this.#host.resolve();
+		const live = this.#host.liveValues?.() ?? {};
+		const hasLive = (key: string) =>
+			Object.hasOwn(LIVE_SETTINGS, key) && Object.hasOwn(live, key);
+		const baseValue = (key: string) =>
+			getPath(config, key) ?? SETTINGS_SCHEMA[key]?.default;
 		const layers = new Map(provenance.map(entry => [entry.key, entry.layer]));
+		const baseSource = (key: string): CfgSource => {
+			const segments = key.split(".");
+			for (let depth = segments.length; depth > 0; depth--) {
+				const layer = layers.get(segments.slice(0, depth).join("."));
+				if (layer) return layer;
+			}
+			return "default";
+		};
 		return {
 			value: key =>
-				this.#overrides.has(key)
-					? this.#overrides.get(key)
-					: (getPath(config, key) ?? SETTINGS_SCHEMA[key]?.default),
+				hasLive(key)
+					? live[key]
+					: this.#overrides.has(key)
+						? this.#overrides.get(key)
+						: baseValue(key),
 			source: key => {
-				if (this.#overrides.has(key)) return "session";
-				// Arrays and passthrough objects are attributed at their top-level key.
-				const segments = key.split(".");
-				for (let depth = segments.length; depth > 0; depth--) {
-					const layer = layers.get(segments.slice(0, depth).join("."));
-					if (layer) return layer;
-				}
-				return "default";
+				if (hasLive(key))
+					return Object.is(live[key], baseValue(key))
+						? baseSource(key)
+						: "session";
+				return this.#overrides.has(key) ? "session" : baseSource(key);
 			},
+			baseSource,
 		};
 	}
 

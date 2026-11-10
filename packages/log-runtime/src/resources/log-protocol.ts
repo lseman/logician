@@ -9,7 +9,7 @@
 
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { ensureInsideCwd } from "../shared/path-utils.ts";
+import { ensureInsideCwd } from "../utilities/path-utils.ts";
 
 import type {
 	InternalResource,

@@ -43,7 +43,7 @@ export interface WidgetFactoryStatus {
 	goalElapsed?: number;
 	mcpServerCount?: number;
 	mcpLoading?: boolean;
-	sandboxMode?: "none" | "code" | "file" | "dev" | "full";
+	sandboxMode?: "none" | "code" | "full";
 	permissionMode?: string;
 	workflowMode?: "act" | "plan";
 	executionProfile?: "autonomous" | "minimal";
@@ -372,9 +372,9 @@ function inferenceModeWidget(status: WidgetFactoryStatus): WidgetData {
 function sandboxWidget(status: WidgetFactoryStatus): WidgetData {
 	const mode = status.sandboxMode ?? "code";
 	if (mode === "none") {
-		return styled("sandbox", theme.fg("levelOff", ""), "sandbox:", "off");
+		return styled("sandbox", theme.fg("levelOff", ""), "sbx-tool:", "off");
 	}
-	return styled("sandbox", theme.fg("accent", ""), "sandbox:", mode);
+	return styled("sandbox", theme.fg("accent", ""), "sbx-tool:", mode);
 }
 
 function permissionWidget(status: WidgetFactoryStatus): WidgetData {

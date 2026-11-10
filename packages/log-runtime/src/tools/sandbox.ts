@@ -2,25 +2,29 @@
 // Execute commands inside a Bubblewrap-isolated sandbox (Linux only).
 // Fails closed when isolation is requested but Bubblewrap is unavailable.
 
-import { spawn, spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { constants, access as fsAccess, rm as fsRm } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import {
+	constants,
+	access as fsAccess,
+	rm as fsRm,
+	mkdtemp,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 import type { Tool, ToolResult } from "@logician/log-core";
-import {
-	getShellConfig,
-	getShellEnv,
-	killProcessTree,
-} from "../shared/shell.ts";
+import { getShellConfig, getShellEnv } from "../utilities/shell.ts";
 import {
 	DEFAULT_MAX_BYTES,
 	DEFAULT_MAX_LINES,
-	makeUpdateThrottler,
-	OutputAccumulator,
 	type TruncationResult,
-} from "../shared/truncate.ts";
+} from "../utilities/truncate.ts";
+
+import { detectBwrap } from "./sandbox/detection.ts";
+
+export { detectBwrap } from "./sandbox/detection.ts";
+
+import { type ChildRunOutcome, runChildAndCollect } from "./sandbox/process.ts";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -55,60 +59,9 @@ export interface SandboxRunResult {
 	details: SandboxDetails;
 }
 
-// ── Bubblewrap detection ───────────────────────────────────────────────────────
-
-let _bwrapCache: { available: boolean; path: string | null } | null = null;
-
-function detectBwrap(): { available: boolean; path: string | null } {
-	if (_bwrapCache) return _bwrapCache;
-
-	const bwrapPath = findBwrapOnPath();
-	let available = false;
-
-	if (bwrapPath && process.platform === "linux") {
-		try {
-			const result = spawnSync(bwrapPath, ["--version"], {
-				timeout: 5000,
-				stdio: ["ignore", "pipe", "pipe"],
-			} as Parameters<typeof spawnSync>[2]);
-			if (result.status === 0 && result.stdout) {
-				const versionStr = result.stdout.toString().trim();
-				const match = versionStr.match(/bubblewrap\s+([\d.]+)/);
-				if (match) {
-					const version = match[1].split(".").map(Number);
-					// Minimum v0.4.1 for --unshare-all
-					available =
-						version.length >= 3 &&
-						(version[0] > 0 ||
-							(version[0] === 0 && version[1] > 4) ||
-							(version[0] === 0 && version[1] === 4 && version[2] >= 1));
-				}
-			}
-		} catch {
-			// bwrap binary exists but version check failed
-			available = false;
-		}
-	}
-
-	_bwrapCache = { available, path: bwrapPath };
-	return _bwrapCache;
-}
-
-function findBwrapOnPath(): string | null {
-	const pathEnv = process.env.PATH ?? "";
-	const entries = pathEnv.split(path.delimiter);
-	for (const dir of entries) {
-		const fullPath = path.join(dir, "bwrap");
-		if (existsSync(fullPath)) {
-			return fullPath;
-		}
-	}
-	return null;
-}
-
 // ── Bwrap command builder ──────────────────────────────────────────────────────
 
-function buildBwrapCommand(
+export function buildBwrapCommand(
 	command: string,
 	profile: SandboxProfile,
 	cwd: string,
@@ -119,13 +72,12 @@ function buildBwrapCommand(
 	// Namespace isolation (FULL profile)
 	if (profile === "full") {
 		cmd.push("--unshare-all");
-		cmd.push("--die-with-parent");
 	} else if (profile === "code") {
 		cmd.push("--unshare-net");
 	}
 
 	// Session + no new privileges
-	cmd.push("--new-session");
+	cmd.push("--new-session", "--die-with-parent");
 
 	// Root filesystem — read-only bind of host
 	cmd.push("--ro-bind", "/", "/");
@@ -135,12 +87,7 @@ function buildBwrapCommand(
 	cmd.push("--tmpfs", "/var/tmp");
 
 	// Minimal /dev (tmpfs-based, no host devices)
-	cmd.push("--tmpfs", "/dev");
-	cmd.push("--dir", "/dev");
-	cmd.push("--symlink", "proc/self/fd", "/dev/fd");
-	cmd.push("--symlink", "proc/self/fd/0", "/dev/stdin");
-	cmd.push("--symlink", "proc/self/fd/1", "/dev/stdout");
-	cmd.push("--symlink", "proc/self/fd/2", "/dev/stderr");
+	cmd.push("--dev", "/dev");
 
 	// Proc filesystem
 	cmd.push("--proc", "/proc");
@@ -151,7 +98,8 @@ function buildBwrapCommand(
 	cmd.push("--bind", path.join(_sandboxTmpdir, "home"), "/tmp/logician-home");
 	cmd.push("--setenv", "HOME", "/tmp/logician-home");
 
-	// Working directory
+	// Keep workspaces under /tmp visible after mounting private temporary files.
+	cmd.push("--ro-bind", cwd, cwd);
 	cmd.push("--chdir", cwd);
 
 	// Unmount IPC
@@ -166,134 +114,6 @@ function buildBwrapCommand(
 
 // ── Execution ──────────────────────────────────────────────────────────────────
 
-interface ChildRunOutcome {
-	content: string;
-	exitCode: number | null;
-	signal: string | null;
-	status: SandboxRunResult["status"];
-	truncation?: TruncationResult;
-	fullOutputPath?: string;
-}
-
-/**
- * Stream a spawned child's stdout/stderr into an OutputAccumulator, honoring
- * abort/timeout by killing its process tree, and resolve once it exits.
- * Shared by the bwrap path and the no-isolation fallback — the only
- * difference between them is how the child is spawned.
- */
-function runChildAndCollect(
-	child: ReturnType<typeof spawn>,
-	ctx: Parameters<Tool["execute"]>[1],
-	timeoutSeconds: number | undefined,
-	tempFilePrefix: string,
-	errorPrefix: string,
-): Promise<ChildRunOutcome> {
-	const output = new OutputAccumulator({ tempFilePrefix });
-	const throttledUpdate = makeUpdateThrottler();
-	let settled = false;
-	let timedOut = false;
-	let hasError = false;
-
-	const settle = (fn: () => void) => {
-		if (!settled) {
-			settled = true;
-			fn();
-		}
-	};
-
-	return new Promise<ChildRunOutcome>(resolve => {
-		let timeoutHandle: NodeJS.Timeout | undefined;
-
-		const onAbort = () => {
-			if (child.pid) killProcessTree(child.pid);
-		};
-
-		if (ctx.signal) {
-			if (ctx.signal.aborted) {
-				onAbort();
-			} else {
-				ctx.signal.addEventListener("abort", onAbort, { once: true });
-			}
-		}
-
-		if (timeoutSeconds && timeoutSeconds > 0) {
-			timeoutHandle = setTimeout(() => {
-				timedOut = true;
-				if (child.pid) killProcessTree(child.pid);
-			}, timeoutSeconds * 1000);
-		}
-
-		const handleData = (data: Buffer) => {
-			output.append(data);
-			if (ctx.onUpdate) {
-				throttledUpdate(() => {
-					const snapshot = output.snapshot();
-					if (snapshot.content) ctx.onUpdate?.(snapshot.content);
-				});
-			}
-		};
-
-		child.stdout?.on("data", handleData);
-		child.stderr?.on("data", handleData);
-
-		child.on("error", (err: Error) => {
-			hasError = true;
-			output.finish();
-			settle(() => {
-				if (timeoutHandle) clearTimeout(timeoutHandle);
-				ctx.signal?.removeEventListener("abort", onAbort);
-				resolve({
-					content: `${errorPrefix}: ${err.message || "Command failed"}`,
-					exitCode: null,
-					signal: null,
-					status: "failed",
-				});
-			});
-		});
-
-		child.on("close", (code, signal) => {
-			output.finish();
-			if (timeoutHandle) clearTimeout(timeoutHandle);
-			ctx.signal?.removeEventListener("abort", onAbort);
-
-			settle(() => {
-				const snapshot = output.snapshot({ persistIfTruncated: true });
-				output.closeTempFile().catch(() => {});
-
-				if (hasError) return;
-
-				const truncated = snapshot.content.length >= DEFAULT_MAX_BYTES;
-				let content = snapshot.content || "(no output)";
-
-				if (truncated && snapshot.truncation) {
-					const trunc = snapshot.truncation;
-					const notice =
-						trunc.truncatedBy === "lines"
-							? `Showing lines ${trunc.totalLines - trunc.outputLines + 1}-${trunc.totalLines} of ${trunc.totalLines}. Full output: ${snapshot.fullOutputPath}`
-							: `Showing ${DEFAULT_MAX_BYTES / 1024}KB limit. Full output: ${snapshot.fullOutputPath}`;
-					content += `\n\n[${notice}]`;
-				}
-
-				let status: SandboxRunResult["status"] =
-					code === 0 ? "completed" : "failed";
-				if (timedOut) status = "timed_out";
-				else if (ctx.signal?.aborted) status = "aborted";
-
-				resolve({
-					content,
-					exitCode: code,
-					signal,
-					status,
-					...(truncated ? { truncation: snapshot.truncation } : {}),
-					...(snapshot.fullOutputPath
-						? { fullOutputPath: snapshot.fullOutputPath }
-						: {}),
-				});
-			});
-		});
-	});
-}
-
 async function executeSandboxed(
 	command: string,
 	profile: SandboxProfile,
@@ -301,15 +121,28 @@ async function executeSandboxed(
 	timeout: number | undefined,
 	ctx: Parameters<Tool["execute"]>[1],
 ): Promise<SandboxRunResult> {
-	const bwrap = detectBwrap();
+	ctx.signal?.throwIfAborted();
+	const bwrap = await detectBwrap(undefined, ctx.signal);
+	if (profile === "none") {
+		const outcome = await executeFallback(command, cwd, timeout, ctx);
+		return {
+			content: outcome.content,
+			exitCode: outcome.exitCode,
+			signal: outcome.signal,
+			status: outcome.status,
+			details: {
+				bwrapAvailable: bwrap.available,
+				bwrapPath: bwrap.path,
+				profile,
+				...(outcome.truncation ? { truncation: outcome.truncation } : {}),
+				...(outcome.fullOutputPath
+					? { fullOutputPath: outcome.fullOutputPath }
+					: {}),
+			},
+		};
+	}
 
 	if (!bwrap.available || !bwrap.path) {
-		if (profile === "none") {
-			return {
-				...(await executeFallback(command, cwd, timeout, ctx)),
-				details: { bwrapAvailable: false, bwrapPath: bwrap.path, profile },
-			};
-		}
 		return {
 			content:
 				"Sandbox isolation is unavailable. Install Bubblewrap on Linux or explicitly select the user-controlled 'none' profile to run on the host.",
@@ -325,7 +158,7 @@ async function executeSandboxed(
 	}
 	const bwrapPath = bwrap.path;
 
-	const sandboxTmpdir = path.join(tmpdir(), `logician_sandbox_${Date.now()}`);
+	const sandboxTmpdir = await mkdtemp(path.join(tmpdir(), "logician-sandbox-"));
 	try {
 		// Create sandbox directory structure
 		const { mkdir } = await import("node:fs/promises");
@@ -333,10 +166,12 @@ async function executeSandboxed(
 
 		const bwrapArgs = buildBwrapCommand(command, profile, cwd, sandboxTmpdir);
 
+		ctx.signal?.throwIfAborted();
 		const child = spawn(bwrapPath, bwrapArgs, {
+			detached: true,
 			cwd,
 			stdio: ["ignore", "pipe", "pipe"],
-			env: getShellEnv(cwd),
+			env: sandboxEnvironment(cwd),
 		});
 		const outcome = await runChildAndCollect(
 			child,
@@ -416,78 +251,100 @@ type SandboxArgs = {
 
 // ── Tool ───────────────────────────────────────────────────────────────────────
 
-export const sandbox: Tool = {
-	name: "sandbox",
-	executionMode: "sequential",
-	label: "Sandbox",
-	description:
-		"Execute a command under the session's user-controlled sandbox policy. Isolation fails closed when Bubblewrap is unavailable. " +
-		"Profiles: none (no isolation), code (read-only host fs, writable /tmp, no network), full (code + namespaces). " +
-		`Output truncated to ${DEFAULT_MAX_LINES} lines or ${DEFAULT_MAX_BYTES / 1024}KB.`,
-	promptSnippet:
-		"Execute shell commands in a Bubblewrap-isolated sandbox with configurable isolation profiles",
-	parameters: sandboxSchema,
-	prepareArguments: (raw: unknown): Record<string, unknown> => {
-		if (typeof raw === "string") return { command: raw };
-		if (!raw || typeof raw !== "object") return {};
-		const args = raw as Record<string, unknown>;
-		if (args.command === undefined && args.cmd !== undefined) {
-			return { ...args, command: args.cmd };
-		}
-		return args;
-	},
-	resolveTimeoutMs: (args: Record<string, unknown>) => {
-		const timeout = Number((args as SandboxArgs).timeout) || 0;
-		return timeout > 0 ? timeout * 1000 + 30_000 : undefined;
-	},
-	execute: async (
-		args: Record<string, unknown>,
-		ctx: Parameters<Tool["execute"]>[1],
-	): Promise<string | ToolResult> => {
-		const cmd = args.command;
-		if (!cmd || typeof cmd !== "string") {
-			return "Error: command is required.";
-		}
+/** Session-owned policy accessor; model arguments cannot override it. */
+export function createSandboxTool(
+	getProfile: () => SandboxProfile = getDefaultSandboxProfile,
+): Tool {
+	return {
+		name: "sandbox",
+		executionMode: "sequential",
+		label: "Sandbox",
+		description:
+			"Execute a command under the session's user-controlled sandbox policy. Isolation fails closed when Bubblewrap is unavailable. " +
+			"Profiles: none (no isolation), code (read-only host fs, writable /tmp, no network), full (code + namespaces). " +
+			`Output truncated to ${DEFAULT_MAX_LINES} lines or ${DEFAULT_MAX_BYTES / 1024}KB.`,
+		promptSnippet:
+			"Execute shell commands in a Bubblewrap-isolated sandbox with configurable isolation profiles",
+		parameters: sandboxSchema,
+		prepareArguments: (raw: unknown): Record<string, unknown> => {
+			if (typeof raw === "string") return { command: raw };
+			if (!raw || typeof raw !== "object") return {};
+			const args = raw as Record<string, unknown>;
+			if (args.command === undefined && args.cmd !== undefined) {
+				return { ...args, command: args.cmd };
+			}
+			return args;
+		},
+		resolveTimeoutMs: (args: Record<string, unknown>) => {
+			const timeout = Number((args as SandboxArgs).timeout) || 0;
+			return timeout > 0 ? timeout * 1000 + 30_000 : undefined;
+		},
+		execute: async (
+			args: Record<string, unknown>,
+			ctx: Parameters<Tool["execute"]>[1],
+		): Promise<string | ToolResult> => {
+			const cmd = args.command;
+			if (!cmd || typeof cmd !== "string") {
+				return { content: "Error: command is required.", isError: true };
+			}
 
-		const profile = getDefaultSandboxProfile();
-		const cwd = ctx.cwd || process.cwd();
+			const profile = getProfile();
+			const timeout = args.timeout === undefined ? 60 : Number(args.timeout);
+			if (!Number.isFinite(timeout) || timeout <= 0)
+				return {
+					content: "Error: timeout must be a positive finite number.",
+					isError: true,
+				};
+			ctx.signal?.throwIfAborted();
+			const cwd = ctx.cwd || process.cwd();
 
-		// Validate cwd exists
-		try {
-			await fsAccess(cwd, constants.F_OK);
-		} catch {
+			// Validate cwd exists
+			try {
+				await fsAccess(cwd, constants.F_OK);
+			} catch {
+				return {
+					content: `Error: Working directory does not exist: ${cwd}`,
+					isError: true,
+				};
+			}
+
+			const result = await executeSandboxed(cmd, profile, cwd, timeout, ctx);
+
+			// Append status info
+			let content = result.content;
+			if (result.status === "timed_out") {
+				content += `\n\n[Command timed out after ${(args.timeout as number) ?? 60} seconds]`;
+			} else if (result.status === "aborted") {
+				content += "\n\n[Command aborted]";
+			} else if (
+				result.exitCode !== null &&
+				result.exitCode !== 0 &&
+				result.status !== "failed"
+			) {
+				content += `\n\n[Command exited with code ${result.exitCode}]`;
+			}
+
 			return {
-				content: `Error: Working directory does not exist: ${cwd}`,
-				isError: true,
+				content,
+				isError: result.status !== "completed",
+				details: {
+					...result.details,
+					exitCode: result.exitCode,
+					signal: result.signal,
+					status: result.status,
+				},
 			};
-		}
+		},
+	};
+}
 
-		const result = await executeSandboxed(
-			cmd,
-			profile,
-			cwd,
-			(args.timeout as number) ?? undefined,
-			ctx,
-		);
+export const sandbox = createSandboxTool();
 
-		// Append status info
-		let content = result.content;
-		if (result.status === "timed_out") {
-			content += `\n\n[Command timed out after ${(args.timeout as number) ?? 60} seconds]`;
-		} else if (result.status === "aborted") {
-			content += "\n\n[Command aborted]";
-		} else if (
-			result.exitCode !== null &&
-			result.exitCode !== 0 &&
-			result.status !== "failed"
-		) {
-			content += `\n\n[Command exited with code ${result.exitCode}]`;
-		}
-
-		return {
-			content,
-			isError: result.status !== "completed",
-			details: result.details as unknown as Record<string, unknown>,
-		};
-	},
-};
+function sandboxEnvironment(cwd: string): NodeJS.ProcessEnv {
+	const source = getShellEnv(cwd);
+	return Object.fromEntries(
+		["PATH", "LANG", "LC_ALL", "TERM", "TZ", "TMPDIR"].flatMap(key =>
+			source[key] === undefined ? [] : [[key, source[key]]],
+		),
+	);
+}

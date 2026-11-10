@@ -7,7 +7,7 @@ import {
 	isEohRunEntry,
 	parseJsonlEntry,
 	reconstructEohState,
-} from "../src/jsonl.ts";
+} from "../src/persistence/jsonl.ts";
 
 test("parseJsonlEntry parses valid JSON", () => {
 	const entry = parseJsonlEntry('{"run": 1, "fitness": 0.5}');

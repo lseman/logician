@@ -7,7 +7,7 @@ import type {
 	GenerateOptions,
 	LLMBackend,
 	LLMResponse,
-} from "../provider/backend.ts";
+} from "../providers/backend.ts";
 
 export type Responder = (
 	messages: Record<string, unknown>[],

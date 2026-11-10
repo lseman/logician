@@ -21,6 +21,8 @@ const APPLICATION_RUNTIME_SURFACES = [
 	"@logician/log-runtime/configuration",
 	"@logician/log-runtime/context",
 	"@logician/log-runtime/developer-tools",
+	"@logician/log-runtime/diagnostics",
+	"@logician/log-runtime/shell",
 	"@logician/log-runtime/reasoning",
 	"@logician/log-runtime/tools",
 	"@logician/log-runtime/trust",

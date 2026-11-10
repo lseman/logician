@@ -12,7 +12,42 @@ import {
 	stripDimMarkers,
 	toBlockShape,
 	truncateForSummary,
-} from "../snapcompact.ts";
+} from "../index.ts";
+
+it("enforces the frame limit and records only genuinely omitted source", async () => {
+	const message = { role: "user", content: `HEAD${"m".repeat(1_000)}TAIL` };
+	const result = await compact([message], {
+		render: false,
+		maxFrames: 1,
+		shape: { cols: 10, rows: 10 },
+	});
+	const archive = result.preserveData?.[PRESERVE_KEY] as Archive;
+	expect(archive.frames).toHaveLength(1);
+	expect(archive.textHead).toContain("HEAD");
+	expect(archive.textTail).toContain("TAIL");
+	expect(archive.text?.length).toBeLessThanOrEqual(300);
+	expect(archive.truncatedChars).toBeGreaterThan(0);
+	const folded = await compact([], {
+		render: false,
+		maxFrames: 1,
+		shape: { cols: 10, rows: 10 },
+		previousArchive: archive,
+	});
+	const next = folded.preserveData?.[PRESERVE_KEY] as Archive;
+	expect(next.frames.length).toBeLessThanOrEqual(1);
+	expect(next.truncatedChars).toBe(archive.truncatedChars);
+});
+
+it("rejects invalid frame geometry before rendering", async () => {
+	for (const shape of [{ cols: 0 }, { rows: -1 }, { cols: 1.5 }]) {
+		await expect(
+			compact([{ role: "user", content: "hello" }], { shape }),
+		).rejects.toBeInstanceOf(RangeError);
+	}
+	await expect(compact([], { maxFrames: -1 })).rejects.toBeInstanceOf(
+		RangeError,
+	);
+});
 
 describe("snapcompact", () => {
 	describe("serializeMessages", () => {

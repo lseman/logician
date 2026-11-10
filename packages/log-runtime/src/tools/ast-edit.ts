@@ -15,7 +15,7 @@
 // - Finalize by writing to xd://resolve (apply) or xd://reject (discard)
 
 import type { Tool } from "@logician/log-core";
-import { ensureInsideCwd, resolvePath } from "../shared/path-utils.js";
+import { ensureInsideCwd, resolvePath } from "../utilities/path-utils.ts";
 import {
 	type AstEditResult,
 	type AstOp,

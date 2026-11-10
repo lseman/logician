@@ -14,11 +14,11 @@
 //
 // Usage: create one per harness/loop invocation, feed each response + error.
 
+import type { EventHandler } from "../contracts/messages.ts";
 import {
 	BackendError,
 	type BackendErrorCategory,
-} from "../provider/backend.ts";
-import type { EventHandler } from "../types/messages.ts";
+} from "../providers/backend.ts";
 
 export interface OutputGuardConfig {
 	/** Max retry attempts for transient/provider errors (default 3). */

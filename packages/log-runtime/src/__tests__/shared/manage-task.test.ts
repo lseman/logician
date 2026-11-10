@@ -4,9 +4,9 @@ import { spawn } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BackgroundTaskRegistry } from "../../shared/background-task-registry.ts";
-import { getShellConfig } from "../../shared/shell.ts";
 import { createManageTaskTool } from "../../tools/manage-task.ts";
+import { BackgroundTaskRegistry } from "../../utilities/background-task-registry.ts";
+import { getShellConfig } from "../../utilities/shell.ts";
 
 void test("manage_task tool lists, checks status, and kills background tasks", async () => {
 	const logDir = mkdtempSync(join(tmpdir(), "logician-manage-task-"));

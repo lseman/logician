@@ -1,30 +1,39 @@
 {
 	"schemaVersion": 1,
-	"name": "logician-eval-smoke",
+	"name": "logician-live-model-smoke",
 	"tasks": [
 		{
 			"schemaVersion": 1,
-			"id": "docs-architecture-consistency",
-			"title": "Keep architecture documentation consistent",
-			"kind": "docs",
-			"prompt": "Inspect the architecture documentation and correct package-layer drift without changing runtime code.",
-			"fixture": { "repository": "logician", "revision": "HEAD" },
-			"agent": { "command": "true", "args": [] },
+			"id": "calculator-quantity-bug",
+			"title": "Fix quantity-aware totals",
+			"kind": "bugfix",
+			"prompt": "Fix the failing calculator behavior. Preserve the public API, make the smallest appropriate change, and run the tests before finishing.",
+			"fixture": {
+				"repository": "../fixtures/calculator-bug",
+				"revision": "sha256:7dcb234a1498a367d1ec8658ec86c49fdd13a6e430efe11efaa52d206af1c40b"
+			},
+			"agent": {
+				"command": "bun",
+				"args": ["run", "{logicianEntry}", "exec", "--jsonl"],
+				"timeoutMs": 180000
+			},
 			"graders": [
 				{
-					"id": "readme-names-run-kernel",
-					"type": "file_contains",
-					"path": "README.md",
-					"pattern": "Run Kernel"
+					"id": "tests",
+					"type": "command",
+					"command": "bun",
+					"args": ["test"],
+					"timeoutMs": 30000
 				},
 				{
-					"id": "docs-name-memory",
-					"type": "file_contains",
-					"path": "docs/architecture/overview.md",
-					"pattern": "memory"
+					"id": "scope",
+					"type": "diff_scope",
+					"baseRef": "HEAD",
+					"allowedPaths": ["src/calculator.ts"],
+					"maxChangedFiles": 1
 				}
 			],
-			"tags": ["smoke", "docs"]
+			"tags": ["live-model", "smoke", "bugfix"]
 		}
 	]
 }

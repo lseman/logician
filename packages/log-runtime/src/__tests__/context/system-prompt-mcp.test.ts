@@ -68,7 +68,7 @@ void test("system prompt makes MCP the primary tool-selection workflow", () => {
 	);
 	assert.match(prompt, /Fall back to local\/web tools only when/);
 	assert.ok(
-		prompt.indexOf("MCP-first tool workflow:") < prompt.indexOf("Workflow:"),
+		prompt.indexOf("MCP-first tool workflow:") < prompt.indexOf("§ Workflow"),
 	);
 });
 
@@ -84,7 +84,10 @@ void test("system prompt omits MCP policy when no MCP tools are available", () =
 	const prompt = buildDefaultSystemPrompt("/workspace", [localTool]);
 
 	assert.doesNotMatch(prompt, /MCP-first tool workflow:/);
-	assert.match(prompt, /prefer the most specific tool for the source of truth/);
+	assert.match(
+		prompt,
+		/Prefer a specialized tool when it covers the operation/,
+	);
 });
 
 void test("system prompt injects global, ancestor, and project context files", () => {

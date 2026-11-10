@@ -56,7 +56,7 @@ function parseJsonArgs(url: InternalUrl, content: string): JsonArgs {
  * force onto every process at module-load time.
  */
 async function loadPipeline(cwd: string) {
-	const { getPipeline } = await import("../capabilities/rag/index.ts");
+	const { getPipeline } = await import("../features/rag/index.ts");
 	return await getPipeline(cwd);
 }
 

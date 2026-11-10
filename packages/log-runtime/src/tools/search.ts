@@ -11,9 +11,13 @@ import { createInterface } from "node:readline";
 import type { Tool, ToolResult } from "@logician/log-core";
 import { extractInternalUrlScheme } from "../resources/parse.ts";
 import type { InternalUrlRouter } from "../resources/router.ts";
-import { loadNative } from "../shared/native-addon.ts";
-import { resolvePath } from "../shared/path-utils.ts";
-import { formatSize, truncateHead, truncateLine } from "../shared/truncate.ts";
+import { loadNative } from "../utilities/native-addon.ts";
+import { resolvePath } from "../utilities/path-utils.ts";
+import {
+	formatSize,
+	truncateHead,
+	truncateLine,
+} from "../utilities/truncate.ts";
 import { ensureTool } from "./external-tools.ts";
 
 const grepSchema = {

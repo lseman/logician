@@ -1,10 +1,10 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
+import type { AgentEvent } from "../../contracts/messages.ts";
 import {
 	gradeTrajectory,
 	summarizeTrajectory,
 } from "../../evaluation/trajectory.ts";
-import type { AgentEvent } from "../../types/messages.ts";
 
 void test("trajectory summary measures outcomes and autonomous friction", () => {
 	const events = [

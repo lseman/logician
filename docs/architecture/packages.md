@@ -1,18 +1,20 @@
 # Packages
 
-Nine workspace packages arranged in three architectural layers.
+Workspace packages arranged in three architectural layers.
 
 ```
 Layer 1 — Foundation
 ├── log-natives      N-API: pi-ast, pi-edit, pi-grep, pi-walker, pi-diff, snapcompact, pi-tokens
+├── wire             Shared tool and protocol contracts
 ├── log-snapcompact  Bitmap PNG frame compaction (native rasterizer)
+├── log-compaction   Context budgets, summarization, serialization, checkpoints
 ├── log-autoresearch Autonomous experiment loop (run → measure → keep/discard)
 ├── log-eoh          Evolution of Heuristics — session logic, persistence, dashboard
 ├── log-rag          Hybrid search: dense + BM25, cross-encoder reranking, query rewriting
 └── log-eval         Outcome-grounded evaluation runner and reports
 
 Layer 2 — Core
-└── log-core → log-snapcompact
+└── log-core → log-compaction, log-natives, wire
     Provider loop, execution harness, hooks, policies, tool contracts,
     conversation state, durable session storage, compaction.
     Must not import feature or application packages.
@@ -35,7 +37,7 @@ Layer 3 — Application
          ├───────────────┤
          │   log-core    │  ← agent engine
          ├───────────────┤
-         │ log-snapcompact│  ← foundation (compression)
+         │ log-compaction │  ← foundation (context management)
          └───────────────┘
 ```
 
@@ -62,6 +64,8 @@ Layer 3 — Application
 | Package | Scope |
 |---|---|
 | `@logician/log-natives` | N-API bindings wrapping the `pi-natives` Rust crate: `pi-ast` + `pi-edit` (structural search/rewrite, streaming edits), `pi-grep` (PCRE2-backed file search), `pi-walker` (native glob, replaces `fd`/`rg --files`), `pi-diff` (unified diff engine), `snapcompact` (bitmap PNG frame rasterizer, from the standalone `snapcompact` crate), `pi-tokens` (token counting), plus fuzzy-find and file-descriptor utilities. Platform-specific `*.node` binary built via napi-rs. |
+| `@logician/wire` | Shared tool-call, result, and protocol vocabulary. |
+| `@logician/log-compaction` | Context budgeting, summarization, serialization, and compaction checkpoints. Depends on log-snapcompact; never imports log-core. |
 | `@logician/log-snapcompact` | Local, deterministic context compaction via bitmap PNG frames. Frame rasterization and PNG encoding are delegated to native code (`@logician/log-natives`' `renderSnapcompactPng`). Supports accented Latin characters via native font glyph table queries. Zero external runtime dependencies. |
 | `@logician/log-autoresearch` | Autonomous experiment loop — run, measure, keep or discard. Ported from `pi-autoresearch`. Provides hooks, paths, JSONL helpers, compaction, and shortcuts for the research agent workflow. |
 | `@logician/log-eoh` | Evolution of Heuristics (EoH, arXiv 2401.02051). Session logic, persistence, compaction, hooks, engine, evaluator, LLM integration, population management, and prompts. |
@@ -72,7 +76,7 @@ Layer 3 — Application
 
 | Package | Scope |
 |---|---|
-| `@logician/log-core` | Lean agent engine: provider loop, `AgentHarness` (functional execution kernel), `AgentSession` (interactive coordination), `SessionStore` (durable JSONL conversation tree), `EventJournal`, `CancellationScope`, compaction. Exports focused subpaths (`./harness`, `./session`, `./event-journal`, `./runtime`, etc.). Depends only on `log-snapcompact`. |
+| `@logician/log-core` | Lean agent engine: provider loop, `AgentHarness` (functional execution kernel), `AgentSession` (interactive coordination), `SessionStore` (durable JSONL conversation tree), `EventJournal`, `CancellationScope`, compaction. Exports focused subpaths (`./harness`, `./session`, `./event-journal`, `./runtime`, etc.). Depends on `log-compaction`, `log-natives`, and `wire` for foundation behavior and contracts. |
 
 ### Application
 
@@ -87,9 +91,27 @@ Each package declares explicit subpath exports in `package.json` `exports`.
 Importing via a path not listed in `exports` is considered a violation and will
 be caught by the architecture contract test.
 
+## Runtime feature modules
+
+Within runtime features, keep capability contracts separate from dispatch and
+resource ownership when those responsibilities vary independently. The hub uses
+`features/hub/hub-contract.ts` for schema, prompt guidance, and capability denial;
+`features/hub/hub-tool.ts` dispatches requests, and
+`features/hub/process-manager.ts` owns named processes and their lifecycle.
+
+## Documentation source references
+
+
+`bun run docs:check-source-paths` verifies literal inline TypeScript source
+references in the current architecture, guide, and reference pages against
+workspace sources. Full paths and shorter suffixes are accepted; the check
+rejects missing sources and empty audits. CI runs it after the code checks.
+It does not validate prose claims, external URLs, historical design notes,
+or Markdown links, and basename-only references cannot establish module identity.
+
 ## Why flat layout
 
-Nine packages with a 3-layer dependency graph and no circular dependencies
+The workspace packages with a 3-layer dependency graph
 fit comfortably in a flat `packages/` directory. Reorganization into
 subdirectories (`foundation/`, `core/`, `app/`) would add workspace config
 churn without solving a real pain point. This arrangement is revisable if

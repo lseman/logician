@@ -8,7 +8,7 @@ import {
 	type AgentProtocolNotification,
 	createNotification,
 } from "@logician/log-core/protocol";
-import type { ErrorCallback, ProtocolCallback } from "../agent/types.ts";
+import type { ErrorCallback, ProtocolCallback } from "../application/types.ts";
 
 export interface RuntimeEventBusOptions {
 	/** Number of protocol notifications retained for reconnect replay. */

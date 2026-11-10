@@ -9,13 +9,13 @@ import {
 	getCompactionMethodLabel,
 	isCompactionMethod,
 	resolveCompactionMethodOrder,
-} from "../src/compaction-methods/index.ts";
+} from "../src/compaction/index.ts";
 import {
 	getFallbackChain,
 	isMethodAvailable,
 	resolveCompactionMethod,
 	shouldUseServerCompaction,
-} from "../src/compaction-methods/resolver.ts";
+} from "../src/compaction/resolver.ts";
 
 describe("Compaction Method Types", () => {
 	it("has exactly 5 compaction methods", () => {

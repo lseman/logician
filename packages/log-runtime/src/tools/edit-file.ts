@@ -9,15 +9,15 @@ import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import * as path from "node:path";
 import type { MutationReceipt, Tool, ToolResult } from "@logician/log-core";
-import { generateEditDiffs } from "../shared/diff-utils.ts";
-import { defaultEditOperations } from "../shared/helpers.ts";
-import { getNativeEditStore, loadNative } from "../shared/native-addon.ts";
-import { ensureInsideCwd, resolveReadPath } from "../shared/path-utils.ts";
+import { generateEditDiffs } from "../utilities/diff-utils.ts";
+import { defaultEditOperations } from "../utilities/helpers.ts";
+import { getNativeEditStore, loadNative } from "../utilities/native-addon.ts";
+import { ensureInsideCwd, resolveReadPath } from "../utilities/path-utils.ts";
 import {
 	hasBeenRead,
 	isStaleSinceRead,
 	refreshAfterWrite,
-} from "../shared/read-tracker.ts";
+} from "../utilities/read-tracker.ts";
 import {
 	createMutationSession,
 	type MutationProposal,

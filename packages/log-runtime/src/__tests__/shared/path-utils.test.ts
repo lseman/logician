@@ -7,7 +7,7 @@ import {
 	ensureInsideCwd,
 	resolvePath,
 	resolveReadPath,
-} from "../../shared/path-utils.ts";
+} from "../../utilities/path-utils.ts";
 
 void test("resolvePath normalizes pasted agent paths", () => {
 	const cwd = mkdtempSync(join(tmpdir(), "logician-path-"));

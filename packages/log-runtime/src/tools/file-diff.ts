@@ -5,8 +5,8 @@ import { execFile } from "node:child_process";
 import * as path from "node:path";
 import { promisify } from "node:util";
 import type { Tool } from "@logician/log-core";
-import { summarizeDiff } from "../shared/diff-utils.ts";
-import { ensureInsideCwd, resolveReadPath } from "../shared/path-utils.ts";
+import { summarizeDiff } from "../utilities/diff-utils.ts";
+import { ensureInsideCwd, resolveReadPath } from "../utilities/path-utils.ts";
 
 const execFileAsync = promisify(execFile);
 

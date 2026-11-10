@@ -12,7 +12,7 @@ import * as path from "node:path";
 import * as zlib from "node:zlib";
 import AdmZip from "adm-zip";
 import * as tar from "tar-stream";
-import { formatSize } from "../../shared/truncate.ts";
+import { formatSize } from "../../utilities/truncate.ts";
 
 export type ArchiveFamily = "zip" | "tar";
 

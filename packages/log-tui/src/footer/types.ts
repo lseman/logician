@@ -68,7 +68,7 @@ export type BuiltinWidgetId =
 	// Reasoner / inference
 	| "reasoner" // active reasoner name
 	| "inference-mode" // thinking-general, instruct-general, etc.
-	| "sandbox" // sandbox mode (code / file / none / etc.)
+	| "sandbox" // sandbox command/device profile (code / full / none)
 	| "permission" // act / plan mode
 	| "mcp" // MCP server count
 	// Memory

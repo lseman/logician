@@ -50,3 +50,132 @@ void test("model arguments cannot weaken the user-controlled sandbox profile", a
 		setDefaultSandboxProfile(previous);
 	}
 });
+
+void bwrapTest(
+	"sandbox preserves temporary workspaces read-only and excludes inherited credentials",
+	async () => {
+		const { mkdtemp, rm, writeFile } = await import("node:fs/promises");
+		const { tmpdir } = await import("node:os");
+		const path = await import("node:path");
+		const { createSandboxTool } = await import("../../tools/sandbox.ts");
+		const cwd = await mkdtemp(
+			path.join(tmpdir(), "logician-sandbox-workspace-"),
+		);
+		const previous = process.env.LOGICIAN_SANDBOX_TEST_SECRET;
+		process.env.LOGICIAN_SANDBOX_TEST_SECRET = "should-not-inherit";
+		try {
+			await writeFile(path.join(cwd, "fixture"), "workspace-visible");
+			const result = await createSandboxTool(() => "code").execute(
+				{
+					command:
+						'cat fixture; test -z "$LOGICIAN_SANDBOX_TEST_SECRET" && test -c /dev/null && ! touch blocked 2>/dev/null && printf " policy-ok"',
+					timeout: 5,
+				},
+				{ cwd },
+			);
+			assert.equal(typeof result, "object");
+			if (typeof result !== "string") {
+				assert.equal(result.content, "workspace-visible policy-ok");
+				assert.equal(result.isError, false);
+			}
+		} finally {
+			if (previous === undefined)
+				delete process.env.LOGICIAN_SANDBOX_TEST_SECRET;
+			else process.env.LOGICIAN_SANDBOX_TEST_SECRET = previous;
+			await rm(cwd, { recursive: true, force: true });
+		}
+	},
+);
+
+void test("host sandbox profile reports line truncation and flushes its complete capture", async () => {
+	const { createSandboxTool } = await import("../../tools/sandbox.ts");
+	const { readFile, rm } = await import("node:fs/promises");
+	let capture: string | undefined;
+	try {
+		const result = await createSandboxTool(() => "none").execute(
+			{
+				command: 'for ((i=0; i<3000; i++)); do printf "line\\n"; done',
+				timeout: 5,
+			},
+			{ cwd: process.cwd() },
+		);
+		assert.equal(typeof result, "object");
+		if (typeof result === "string") return;
+		assert.equal(result.isError, false);
+		assert.equal(result.details?.profile, "none");
+		const truncation = result.details?.truncation as {
+			truncated: boolean;
+			truncatedBy: string;
+		};
+		assert.equal(truncation.truncated, true);
+		assert.equal(truncation.truncatedBy, "lines");
+		const outputPath = result.details?.fullOutputPath;
+		assert.ok(typeof outputPath === "string");
+		capture = outputPath;
+		assert.match(result.content, /Full output:/);
+		assert.equal((await readFile(capture, "utf8")).length, 15000);
+	} finally {
+		if (capture) await rm(capture, { force: true });
+	}
+});
+
+void bwrapTest(
+	"isolated sandbox flushes byte-truncated captures before resolving",
+	async () => {
+		const { createSandboxTool } = await import("../../tools/sandbox.ts");
+		const { readFile, rm } = await import("node:fs/promises");
+		let capture: string | undefined;
+		try {
+			const result = await createSandboxTool(() => "code").execute(
+				{ command: "head -c 100000 /dev/zero | tr '\\0' x", timeout: 5 },
+				{ cwd: process.cwd() },
+			);
+			assert.equal(typeof result, "object");
+			if (typeof result === "string") return;
+			assert.equal(result.isError, false);
+			const outputPath = result.details?.fullOutputPath;
+			assert.ok(typeof outputPath === "string");
+			capture = outputPath;
+			assert.match(result.content, /Full output:/);
+			assert.ok(result.content.length < 52000);
+			assert.equal((await readFile(capture)).length, 100000);
+		} finally {
+			if (capture) await rm(capture, { force: true });
+		}
+	},
+);
+
+void test("sandbox host execution cancels a running process group", async () => {
+	const { createSandboxTool } = await import("../../tools/sandbox.ts");
+	const controller = new AbortController();
+	const result = await createSandboxTool(() => "none").execute(
+		{ command: "sleep 60 & printf ready; wait", timeout: 5 },
+		{
+			cwd: process.cwd(),
+			signal: controller.signal,
+			onUpdate: output => {
+				if (output.includes("ready")) controller.abort();
+			},
+		},
+	);
+	assert.equal(typeof result, "object");
+	if (typeof result === "string") return;
+	assert.equal(result.isError, true);
+	assert.equal(result.details?.status, "aborted");
+}, 3000);
+
+void bwrapTest(
+	"isolated sandbox timeout settles after terminating its command",
+	async () => {
+		const { createSandboxTool } = await import("../../tools/sandbox.ts");
+		const result = await createSandboxTool(() => "code").execute(
+			{ command: "sleep 60", timeout: 0.05 },
+			{ cwd: process.cwd() },
+		);
+		assert.equal(typeof result, "object");
+		if (typeof result === "string") return;
+		assert.equal(result.isError, true);
+		assert.equal(result.details?.status, "timed_out");
+	},
+	3000,
+);

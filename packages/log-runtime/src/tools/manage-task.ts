@@ -6,7 +6,7 @@ import type { Tool, ToolResult } from "@logician/log-core";
 import {
 	type BackgroundTaskRegistry,
 	defaultTaskManager,
-} from "../shared/background-task-registry.ts";
+} from "../utilities/background-task-registry.ts";
 
 const manageTaskSchema = {
 	type: "object",

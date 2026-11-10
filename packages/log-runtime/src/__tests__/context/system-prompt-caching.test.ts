@@ -59,3 +59,30 @@ void test("buildSystemPrompt integrates static prefix and dynamic context seamle
 	assert.match(prompt, /Current date:/);
 	assert.match(prompt, /Current working directory: \/workspace\/my-app/);
 });
+
+void test("tool guidance follows session capabilities in both prompt modes", () => {
+	const lsp: Tool = {
+		name: "lsp",
+		description: "Code intelligence",
+		parameters: { type: "object", properties: {} },
+		execute: async () => "",
+	};
+	for (const useModules of [false, true]) {
+		const options = { cwd: "/workspace", contextFiles: [], useModules };
+		const without = buildStaticSystemPromptPrefix({
+			...options,
+			selectedTools: [],
+		});
+		const withLsp = buildStaticSystemPromptPrefix({
+			...options,
+			selectedTools: [lsp],
+		});
+		assert.doesNotMatch(without, /Use lsp for definitions/);
+		assert.match(withLsp, /Use lsp for definitions/);
+		assert.doesNotMatch(
+			without,
+			/MUST run `lsp references`|Map unknown code via `task`/,
+		);
+		assert.doesNotMatch(withLsp, /\{toolPolicy\}/);
+	}
+});

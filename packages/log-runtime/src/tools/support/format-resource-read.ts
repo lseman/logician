@@ -2,7 +2,7 @@ import {
 	DEFAULT_MAX_BYTES,
 	formatSize,
 	truncateHead,
-} from "../../shared/truncate.ts";
+} from "../../utilities/truncate.ts";
 import { formatHashlineHeader, splitAddressableFileLines } from "./hashline.ts";
 import type { ReadResource } from "./read-resource.ts";
 

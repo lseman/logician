@@ -1,7 +1,7 @@
 /** Presentation helpers shared by terminal consumers. */
 
+export { formatContextSize } from "./tui-utils.ts";
 export {
 	highlight,
 	highlightAuto,
-} from "./shared/syntax-highlighter.ts";
-export { formatContextSize } from "./tui-utils.ts";
+} from "./utilities/syntax-highlighter.ts";

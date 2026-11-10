@@ -1,7 +1,7 @@
 // ── Minimal TUI core ──────────────────────────────────────────────────────────
 // Differential rendering engine — minimal, no external deps
 
-export { normalizeKeyboardInput } from "./input-protocol.ts";
+export { normalizeKeyboardInput } from "./input/protocol.ts";
 export type { OverlayHandle, OverlayOptions } from "./overlay-types.ts";
 // Component/Container/CURSOR_MARKER/ANSI string utilities live in
 // primitives.ts, which the layout engine (rendering/layout.ts and its
@@ -42,7 +42,7 @@ import {
 	parseSgrMouseInput,
 	splitNavigationBatch,
 	TerminalInputBuffer,
-} from "./input-protocol.ts";
+} from "./input/protocol.ts";
 import { OverlayManager } from "./overlay-manager.ts";
 import type {
 	OverlayAnchor,

@@ -9,7 +9,7 @@ import { access, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Tool, ToolResult } from "@logician/log-core";
-import { formatSize, truncateHead } from "../shared/truncate.ts";
+import { formatSize, truncateHead } from "../utilities/truncate.ts";
 import { GraphicianWorker } from "./graphician-worker.ts";
 
 const DEFAULT_LIMIT = 50;

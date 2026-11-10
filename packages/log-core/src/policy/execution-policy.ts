@@ -1,5 +1,5 @@
-import type { RunOutcomeStatus } from "../types/execution-policy.ts";
-import type { Message } from "../types/messages.ts";
+import type { RunOutcomeStatus } from "../contracts/execution-policy.ts";
+import type { Message } from "../contracts/messages.ts";
 
 export interface StopPolicyContext {
 	/** Full active transcript, including the system message. */
@@ -59,7 +59,7 @@ export interface ResolvedExecutionPolicy {
 export function resolveExecutionPolicy(
 	profile: ExecutionProfile | undefined,
 ): ResolvedExecutionPolicy {
-	const resolvedProfile = profile ?? "autonomous";
+	const resolvedProfile = profile ?? "minimal";
 	return {
 		profile: resolvedProfile,
 		embeddedPoliciesEnabled: resolvedProfile === "autonomous",

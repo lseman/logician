@@ -17,13 +17,13 @@
 import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 import type { Tool } from "@logician/log-core";
-import { loadNative } from "../shared/native-addon.ts";
-import { ensureInsideCwd, resolvePath } from "../shared/path-utils.ts";
+import { loadNative } from "../utilities/native-addon.ts";
+import { ensureInsideCwd, resolvePath } from "../utilities/path-utils.ts";
 import {
 	DEFAULT_MAX_BYTES,
 	formatSize,
 	truncateHead,
-} from "../shared/truncate.ts";
+} from "../utilities/truncate.ts";
 
 const DEFAULT_LIMIT = 1000;
 const GLOB_CHARS_RE = /[*?[\]{}]/;

@@ -14,7 +14,8 @@
 		"./*.js": "./src/*.ts"
 	},
 	"scripts": {
-		"eval:smoke": "bun run src/cli.ts validate corpus/smoke.json",
+		"eval:smoke": "bun run src/smoke/run.ts",
+		"eval:live": "bun run src/cli.ts run corpus/baseline.json",
 		"test": "bun test $(find src -name '*.test.ts' -type f -print)",
 		"typecheck": "tsc --noEmit"
 	},

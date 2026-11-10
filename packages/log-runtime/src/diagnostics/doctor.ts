@@ -2,12 +2,12 @@ import { constants, existsSync } from "node:fs";
 import { access, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { loadSkills } from "../capabilities/skills/loader.ts";
 import {
 	type ConfigProvenance,
 	formatConfigProvenance,
-} from "../config/config-provenance.ts";
-import { resolveRuntimeConfig } from "../config/runtime-config.ts";
+} from "../configuration/config-provenance.ts";
+import { resolveRuntimeConfig } from "../configuration/runtime-config.ts";
+import { loadSkills } from "../features/skills/loader.ts";
 import { getToolPath } from "../tools/external-tools.ts";
 import { inspectNative } from "./native.ts";
 

@@ -62,12 +62,12 @@ export class PromptComposer {
 		// Insert modules at specific positions.
 		const result: string[] = [];
 		for (let i = 0; i < selected.length; i++) {
-			result.push(PROMPT_MODULES[selected[i]]);
+			result.push(PROMPT_MODULES[selected[i]].trimEnd());
 			// Check if any insertions belong at this position.
 			const inserts = this.insertions.filter(ins => ins.at === i);
 			for (const ins of inserts) {
 				const mod = getModule(ins.id);
-				if (mod) result.push(mod);
+				if (mod) result.push(mod.trimEnd());
 			}
 		}
 

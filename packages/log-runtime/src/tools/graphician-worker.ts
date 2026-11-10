@@ -6,7 +6,7 @@
 // Protocol: same JSONL contract as Legroom's sdk_worker (id + method in,
 // id + ok out), consumed through JsonlWorker.
 
-import { JsonlWorker } from "../capabilities/sdk/jsonl-worker.ts";
+import { JsonlWorker } from "../features/sdk/jsonl-worker.ts";
 
 /** Wire state of the background index refresh (snake_case on the wire). */
 interface WireBuildState {

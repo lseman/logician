@@ -3,14 +3,14 @@
 // back to a styled text placeholder when the protocol is unavailable or
 // the image has been suppressed by the budget.
 
-import type { ImageBudget } from "../terminal/image-budget.ts";
+import type { ImageBudget } from "../terminal/images/image-budget.ts";
 import {
 	getTERMINAL,
 	type ImageDimensions,
 	type ImageRenderOptions,
 	imageFallback,
 	renderImage,
-} from "../terminal/image-protocol.ts";
+} from "../terminal/images/image-protocol.ts";
 import type { Component } from "../terminal/primitives.ts";
 import { theme } from "../terminal/theme.ts";
 

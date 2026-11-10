@@ -3,16 +3,16 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { grade } from "../graders.ts";
-import { runProcess } from "../process.ts";
-import { buildReport } from "../report.ts";
+import { validateCorpus } from "../contracts/schema.ts";
+import { grade } from "../execution/graders.ts";
+import { runProcess } from "../execution/process.ts";
 import {
 	fixtureDigest,
 	prepareTrialWorkspace,
 	replayTrial,
 	runTrial,
-} from "../runner.ts";
-import { validateCorpus } from "../schema.ts";
+} from "../execution/runner.ts";
+import { buildReport } from "../reporting/report.ts";
 
 describe("agent eval", () => {
 	test("bundled baseline fixtures provision at their pinned revisions and contain failing task tests", async () => {
@@ -35,7 +35,11 @@ describe("agent eval", () => {
 						...task,
 						fixture: {
 							...task.fixture,
-							repository: path.resolve(root, task.fixture.repository),
+							repository: path.resolve(
+								root,
+								"packages/log-eval/corpus",
+								task.fixture.repository,
+							),
 						},
 					},
 					workRoot,
