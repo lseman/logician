@@ -1,13 +1,14 @@
 // ── retain tool — write durable facts into long-term memory ────────────────
-// Wires the model to MemoriamGateway.createMemory. Only registered when
-// Memoriam is enabled (config.memoriam.mode === "sdk") — see default-tools.ts.
+// Wires the model to MemoriamGateway.createMemory. Only exposed while Memoriam
+// is enabled — see default-tools.ts and ToolRouter.setMemoriamEnabled.
 
 import type { Tool } from "@logician/log-core";
 import type { MemoriamGateway } from "./memoriam-gateway.ts";
 
 export interface RetainToolOptions {
 	gateway: MemoriamGateway;
-	sessionId: string;
+	/** Read per call: conversations can switch after the tool is built. */
+	sessionId: () => string;
 }
 
 export function createRetainTool(opts: RetainToolOptions): Tool {
@@ -68,7 +69,7 @@ export function createRetainTool(opts: RetainToolOptions): Tool {
 					item.context
 						? `${item.content}\n\nContext: ${item.context}`
 						: item.content,
-					{ type: "fact", sessionIds: [sessionId] },
+					{ type: "fact", sessionIds: [sessionId()] },
 				);
 			}
 			const noun = items.length === 1 ? "memory" : "memories";

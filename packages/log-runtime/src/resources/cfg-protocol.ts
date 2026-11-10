@@ -123,6 +123,8 @@ const LIVE_SETTINGS: Readonly<
 		proactiveCompactionEnabled: value as boolean,
 	}),
 	reasoner: value => ({ reasonerId: value as string }),
+	"legroom.mode": value => ({ legroomEnabled: value === "sdk" }),
+	"memoriam.mode": value => ({ memoriamEnabled: value === "sdk" }),
 };
 
 /** Settings addressable through cfg://: every schema leaf, namespaces excluded. */
@@ -512,10 +514,15 @@ export class CfgProtocolHandler implements ProtocolHandler {
 						? this.#overrides.get(key)
 						: baseValue(key),
 			source: key => {
-				if (hasLive(key))
-					return Object.is(live[key], baseValue(key))
-						? baseSource(key)
-						: "session";
+				if (hasLive(key)) {
+					const base = baseValue(key);
+					// An unset key has no base to compare: the live view projects
+					// its own default, which is not a session change.
+					const unchanged =
+						Object.is(live[key], base) ||
+						(base === undefined && !this.#overrides.has(key));
+					return unchanged ? baseSource(key) : "session";
+				}
 				return this.#overrides.has(key) ? "session" : baseSource(key);
 			},
 			baseSource,

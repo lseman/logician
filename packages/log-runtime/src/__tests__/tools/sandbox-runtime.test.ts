@@ -35,6 +35,24 @@ void bwrapTest(
 	},
 );
 
+for (const profile of ["code", "full"] as const) {
+	void bwrapTest(
+		`${profile} profile cannot signal host processes or reach host runtime sockets`,
+		async () => {
+			const result = await createSandboxTool(() => profile).execute(
+				{
+					command: `kill -0 ${process.pid} 2>/dev/null && printf signal-reached-host; test -e /run/user && printf host-runtime-visible; test -e /run/dbus && printf host-bus-visible; printf done`,
+					timeout: 5,
+				},
+				{ cwd: process.cwd() },
+			);
+
+			assert.equal(typeof result, "object");
+			if (typeof result === "object") assert.equal(result.content, "done");
+		},
+	);
+}
+
 void test("model arguments cannot weaken the user-controlled sandbox profile", async () => {
 	const previous = getDefaultSandboxProfile();
 	setDefaultSandboxProfile("code");

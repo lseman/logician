@@ -66,7 +66,11 @@ test("a live compaction toggle survives recreation of the actual session compact
 		backend: { setDefaultThinkingLevel: () => {} },
 		session: () => sessions.current,
 		sessionId: () => "test",
-		tools: { setGraphicianEnabled: () => {}, setFffgrepEnabled: () => {} },
+		tools: {
+			setGraphicianEnabled: () => {},
+			setFffgrepEnabled: () => {},
+			setMemoriamEnabled: () => {},
+		},
 		interactions: { mode: "acceptAll" },
 		legroom: { isEnabled: () => false, setEnabled: () => {} },
 		memoriam: { isEnabled: () => false, setEnabled: () => {} },

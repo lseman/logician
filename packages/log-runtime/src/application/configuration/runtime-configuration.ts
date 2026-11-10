@@ -41,6 +41,7 @@ export interface RuntimeSettingsSession {
 export interface RuntimeSettingsTools {
 	setGraphicianEnabled(enabled: boolean): void;
 	setFffgrepEnabled(enabled: boolean): void;
+	setMemoriamEnabled(enabled: boolean): void;
 }
 
 /** Owns mutable runtime settings and propagates each change to live capabilities. */
@@ -116,6 +117,8 @@ export class RuntimeConfiguration {
 		}
 		if (key === "memoriamEnabled") {
 			this.dependencies.memoriam.setEnabled(enabled);
+			this.dependencies.tools.setMemoriamEnabled(enabled);
+			this.refreshTools();
 			this.notice(
 				"Memoriam",
 				enabled ? "Memoriam SDK enabled" : "Memoriam SDK disabled",
@@ -146,6 +149,10 @@ export class RuntimeConfiguration {
 		} else {
 			this.dependencies.tools.setFffgrepEnabled(enabled);
 		}
+		this.refreshTools();
+	}
+
+	private refreshTools(): void {
 		this.dependencies.config.tools = this.dependencies.defaultTools();
 		this.dependencies.session()?.configure({
 			tools: this.dependencies.config.tools,

@@ -46,13 +46,14 @@ See individual evidence-log entries for exact contracts and limitations.
 
 ## Latest verified evidence
 
-- Full `bun run ci`: **2,150 Bun + 71 EoH = 2,221 tests**, zero failures,
+- Full `bun run ci`: **2,166 Bun + 71 EoH = 2,237 tests**, zero failures,
   including static, dependency/cycle, and documentation gates.
-  Log: `/home/seman/.cache/logician-validation/transcript-observers-ci.log`.
-  Production source is unchanged since that successful run.
-- Source-path check: **76 references / 30 pages / 876 source files**.
-  A fresh rendered docs build and source-path check passed during handoff
-  preparation. Build log: `/home/seman/.cache/logician-validation/handoff-docs-build.log`.
+  Log: `/home/seman/.cache/logician-validation/settings-audit-ci.log`.
+  It covers the sandbox, Memoriam, and settings fixes. The smoke, recovery, and
+  soak runs below predate those fixes.
+- Source-path check: **76 references / 30 pages / 878 source files**.
+  The rendered docs build was last run before the settings audit.
+  Build log: `/home/seman/.cache/logician-validation/handoff-docs-build.log`.
 - Current-source real-CLI smoke: **9/9 expected outcomes**, three positives,
   six controls, 29 scripted requests, no fixture request-contract errors.
   Auto continued its truncated response; Minimal stopped.
@@ -76,9 +77,14 @@ controlled speedups, leak proofs, or long-duration goal evidence.
 
 1. Audit the full original requirements against current authoritative evidence.
    Use the status page to choose concrete work; do not shrink success to CI.
-2. Finish capability/settings integration and sandbox exposure audits. Ordinary
-   host tools remain outside sandbox profiles. SDK close is synchronous and
-   targets the worker child, not arbitrary descendants or awaited shutdown.
+2. The settings and sandbox-capability audits are done, with fixes uncommitted
+   as of 2026-11-10 (see the evidence log). Host `/run` sockets, process
+   signalling, live `retain` exposure, subagent setting inheritance, integer
+   limits, and live `cfg://` Legroom/Memoriam modes are fixed. Whether to hide
+   the home directory, which still exposes readable files and Unix sockets, is
+   an open policy decision. Ordinary host tools remain outside sandbox
+   profiles. SDK close is synchronous and targets the worker child, not
+   arbitrary descendants or awaited shutdown.
 3. Continue organizing large modules at cohesive responsibilities. The last
    turn inspected `features/commands/slash-commands.ts` only: **no command-catalog
    edits or extraction were started**. Most of that file is metadata; avoid

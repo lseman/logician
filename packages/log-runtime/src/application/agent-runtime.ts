@@ -284,6 +284,7 @@ export class AgentRuntime {
 		this.toolRouter = new ToolRouter({
 			cwd: this.cwd,
 			sessionId: this.sessionId,
+			currentSessionId: () => this.sessionId,
 			projectTrusted: this.projectTrusted,
 			tools: opts.tools,
 			extraTools,
@@ -313,13 +314,17 @@ export class AgentRuntime {
 					cwd: this.cwd,
 					trusted: this.projectTrusted,
 					applyLive: patch => this.updateSettings(patch),
-					liveValues: () => ({
-						...this.getSettingsData(),
-						"compaction.enabled":
-							this.getSettingsData().proactiveCompactionEnabled,
-						steeringInterrupt: this.getSteeringInterrupt(),
-						reasoner: this.getReasonerStatus(),
-					}),
+					liveValues: () => {
+						const settings = this.getSettingsData();
+						return {
+							...settings,
+							"compaction.enabled": settings.proactiveCompactionEnabled,
+							"legroom.mode": settings.legroomEnabled ? "sdk" : "off",
+							"memoriam.mode": settings.memoriamEnabled ? "sdk" : "off",
+							steeringInterrupt: this.getSteeringInterrupt(),
+							reasoner: this.getReasonerStatus(),
+						};
+					},
 					requestQuestion: (context, signal) =>
 						this.interactions.requestQuestion(context, signal),
 				}),

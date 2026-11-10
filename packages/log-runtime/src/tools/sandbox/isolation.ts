@@ -28,7 +28,8 @@ export function buildBwrapCommand(
 	if (profile === "full") {
 		cmd.push("--unshare-all");
 	} else if (profile === "code") {
-		cmd.push("--unshare-net");
+		// A shared PID namespace would let commands signal host processes.
+		cmd.push("--unshare-net", "--unshare-pid");
 	}
 
 	// Session + no new privileges
@@ -40,6 +41,12 @@ export function buildBwrapCommand(
 	// Writable tmpfs
 	cmd.push("--tmpfs", "/tmp");
 	cmd.push("--tmpfs", "/var/tmp");
+
+	// Read-only mounts do not stop connect() on Unix sockets, so hide the host
+	// runtime directory holding D-Bus and container-daemon endpoints. NixOS
+	// resolves its system profile through /run.
+	cmd.push("--tmpfs", "/run");
+	cmd.push("--ro-bind-try", "/run/current-system", "/run/current-system");
 
 	// Minimal /dev (tmpfs-based, no host devices)
 	cmd.push("--dev", "/dev");

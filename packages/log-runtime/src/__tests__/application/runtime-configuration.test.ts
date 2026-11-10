@@ -31,6 +31,10 @@ class FakeSession implements RuntimeSettingsSession {
 class FakeTools implements RuntimeSettingsTools {
 	graphician: boolean[] = [];
 	fffgrep: boolean[] = [];
+	memoriam: boolean[] = [];
+	setMemoriamEnabled(enabled: boolean): void {
+		this.memoriam.push(enabled);
+	}
 	setGraphicianEnabled(enabled: boolean): void {
 		this.graphician.push(enabled);
 	}
@@ -104,6 +108,14 @@ function createRuntimeConfiguration(hasSession = true) {
 }
 
 describe("RuntimeConfiguration", () => {
+	test("applies Memoriam toggles to tool exposure and the live session", () => {
+		const state = createRuntimeConfiguration();
+		state.runtime.update({ memoriamEnabled: false });
+		expect(state.memoriam.enabled).toBe(false);
+		expect(state.tools.memoriam).toEqual([false]);
+		expect(state.session.patches).toContainEqual({ tools: state.config.tools });
+	});
+
 	test("propagates model settings to config, session, and backend", () => {
 		const state = createRuntimeConfiguration();
 		state.runtime.update({ thinkingLevel: "high", temperature: 0.2 });

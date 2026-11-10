@@ -64,7 +64,7 @@ export interface DefaultToolsOptions {
 	taskStore?: TaskStore | undefined;
 	// Memoriam gateway; when enabled, adds the `retain` tool. Requires sessionId.
 	memoriam?: MemoriamGateway;
-	sessionId?: string;
+	sessionId?: () => string;
 }
 
 // ── Core tools (top-level, always advertised to the provider) ────────────────

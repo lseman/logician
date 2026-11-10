@@ -129,6 +129,7 @@ export const SETTINGS_SCHEMA: Readonly<Record<string, SettingSpec>> = {
 		type: "number",
 		min: 0,
 		minExclusive: true,
+		integer: true,
 		default: 4096,
 		ui: {
 			tab: "Model",
@@ -142,6 +143,7 @@ export const SETTINGS_SCHEMA: Readonly<Record<string, SettingSpec>> = {
 		type: "number",
 		min: 0,
 		minExclusive: true,
+		integer: true,
 		ui: {
 			tab: "Model",
 			group: "Response limits",
@@ -446,7 +448,12 @@ export const SETTINGS_SCHEMA: Readonly<Record<string, SettingSpec>> = {
 		min: 0,
 		minExclusive: true,
 	},
-	maxParallelAgents: { type: "number", min: 0, minExclusive: true },
+	maxParallelAgents: {
+		type: "number",
+		min: 0,
+		minExclusive: true,
+		integer: true,
+	},
 	transcriptMaxTurns: { type: "number" },
 	transcriptMaxRenderedLines: { type: "number" },
 	reasoner: { type: "string" },

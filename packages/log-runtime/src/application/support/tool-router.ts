@@ -21,6 +21,7 @@ import {
 	setMcpRegistryInstance,
 } from "../../features/mcp/mcp-server-registry.ts";
 import type { MemoriamGateway } from "../../features/memoriam/memoriam-gateway.ts";
+import { createRetainTool } from "../../features/memoriam/retain-tool.ts";
 import type { Prompt } from "../../features/prompts/loader.ts";
 import type { Skill } from "../../features/skills/loader.ts";
 import { createReadSkillTool } from "../../features/skills/read-skill-tool.ts";
@@ -54,6 +55,8 @@ import { ResourceCatalog } from "../resources/resource-catalog.ts";
 export interface ToolRouterDeps {
 	cwd: string;
 	sessionId: string;
+	/** Current conversation identity for tools that outlive a session switch. */
+	currentSessionId?: () => string;
 	projectTrusted: boolean;
 	tools?: Tool[];
 	extraTools?: Tool[];
@@ -122,6 +125,9 @@ export class ToolRouter {
 	private disposed = false;
 	private disabledFffTools: Tool[] = [];
 	private fffgrepEnabled: boolean;
+	/** Absent when the caller supplied its own tool set. */
+	private readonly memoriam: MemoriamGateway | undefined;
+	private readonly currentSessionId: () => string;
 
 	private readonly catalog: ResourceCatalog;
 
@@ -135,6 +141,8 @@ export class ToolRouter {
 		this.xdevEnabled = deps.xdevEnabled !== false;
 		this.cwd = deps.cwd;
 		this.sessionId = deps.sessionId;
+		this.currentSessionId = deps.currentSessionId ?? (() => deps.sessionId);
+		this.memoriam = deps.tools?.length ? undefined : deps.memoriam;
 		setMcpRegistryInstance(this.mcpRegistry);
 		this.projectTrusted = deps.projectTrusted;
 		this.emit = deps.emit;
@@ -175,7 +183,7 @@ export class ToolRouter {
 					todoEnabled: deps.todoEnabled,
 					taskStore: deps.taskStore,
 					memoriam: deps.memoriam,
-					sessionId: deps.sessionId,
+					sessionId: this.currentSessionId,
 				});
 		if (deps.extraTools?.length) {
 			this.defaultTools = [
@@ -290,6 +298,23 @@ export class ToolRouter {
 		this.defaultTools = enabled
 			? [graphician, ...this.defaultTools]
 			: this.defaultTools.filter(tool => tool.name !== graphician.name);
+		this.syncDevices();
+		this.onContextChanged();
+	}
+
+	setMemoriamEnabled(enabled: boolean): void {
+		if (!this.memoriam) return;
+		const hasRetain = this.defaultTools.some(tool => tool.name === "retain");
+		if (enabled === hasRetain) return;
+		this.defaultTools = enabled
+			? [
+					...this.defaultTools,
+					createRetainTool({
+						gateway: this.memoriam,
+						sessionId: this.currentSessionId,
+					}),
+				]
+			: this.defaultTools.filter(tool => tool.name !== "retain");
 		this.syncDevices();
 		this.onContextChanged();
 	}

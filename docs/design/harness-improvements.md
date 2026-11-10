@@ -4755,3 +4755,46 @@ checks, 1,863 total), including the HTTP recovery sequence. Public `eval:smoke`
 matched 9/9 outcomes; report `/tmp/logician-harness-smoke-f0OdZb/smoke-report.json`.
 The standalone compiled CLI with theme assets passed `doctor`;
 `git diff --check` passed.
+
+## Sandbox socket and process exposure; live Memoriam tool exposure
+
+A direct Bubblewrap probe of the unmodified argument list (Bubblewrap 0.13.1,
+Linux) showed that a read-only bind does not stop `connect()` on Unix sockets:
+both isolated profiles reached the host D-Bus session bus, and `code` could
+signal host processes through its shared PID namespace. Read-only writes and
+loopback TCP were already blocked. `code` now unshares the PID namespace and both
+profiles mount a private `/run`, re-exposing only an existing NixOS system
+profile. Real-Bubblewrap regressions failed before the change.
+
+Unix sockets stored elsewhere on the readable host filesystem stay reachable;
+hiding them requires hiding host paths such as the home directory, which is a
+policy change that was not made. Host reads remain allowed as documented.
+
+Disabling Memoriam live left `retain` advertised, enabling it live never added
+the tool, and memories were attributed to the startup session after a
+conversation switch. The Memoriam toggle now updates tool exposure through the
+same refresh path as other tool toggles, and `retain` reads the current session
+per call. Caller-supplied tool sets are unchanged. The settings audit also
+confirmed that view defaults for temperature and output tokens match the schema
+and that Memoriam and Legroom provider hooks check the live flag.
+
+## Settings application and sandbox capability audit
+
+Tracing each runtime toggle through the settings gateway, `cfg://`, and delegation
+found three defects, each with a regression that failed before its fix. Delegated
+configurations dropped `rtkProxyEnabled`, the tool cache limits, and
+`streamOptions`, so subagent commands bypassed RTK rewriting despite its "all
+bash commands" contract. `maxTokens`, `maxIterations`, and `maxParallelAgents`
+accepted fractions outside the TUI; `maxParallelAgents` then silently fell back to
+its default. `cfg://` refused session writes to `legroom.mode` and `memoriam.mode`
+although both now apply live, and reported unset keys as session overrides because
+the live view projects its own default.
+
+The audit also confirmed three non-defects. Device calls through `write` are
+authorized against the target tool, so `acceptEdits` does not auto-approve
+`xd://sandbox`. The sandbox profile is held per `ToolRouter`, which replaces the
+module-level default tool. Live toggles reach subagents because delegation reads
+the current configuration when each child starts.
+
+Every schema key has at least one source reader. That is a name-level check and
+does not establish each key's behavior.

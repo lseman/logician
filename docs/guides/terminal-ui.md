@@ -93,10 +93,12 @@ turn budget and explicit pause/resume controls.
 shell expression directly, with no model request. `/sandbox profile code` selects
 a profile for this runtime; `/sandbox status` reports its scope and Bubblewrap
 availability. Profiles are `none` (host execution), `code` (read-only host and
-workspace, private writable temporary files and home, no network), and `full`
-(the same filesystem policy with additional namespaces). Isolated profiles use a
-small inherited environment without provider API credentials, and fail closed
-when Bubblewrap cannot run. They still expose the host filesystem for reading;
+workspace, private writable temporary files and home, no network, private
+process namespace), and `full` (the same filesystem policy with additional
+namespaces). Isolated profiles use a small inherited environment without provider
+API credentials, hide the host `/run` directory and its D-Bus or container-daemon
+sockets, and fail closed when Bubblewrap cannot run. They still expose the rest
+of the host filesystem for reading, including any Unix sockets stored there;
 this is not a secret-files isolation boundary. The default command timeout is
 60 seconds, and interruption terminates the child process group. The sandbox
 tool's numeric `timeout` field accepts 0.001–2,147,453.647 seconds; the registry
