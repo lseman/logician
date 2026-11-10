@@ -124,3 +124,80 @@ describe("SessionCompactor", () => {
 		expect(persistenceCalls).toBe(0);
 	});
 });
+
+for (const stage of ["before", "summary", "after"] as const) {
+	test(`cancelled run compaction drops a late ${stage} result and skips completion`, async () => {
+		const history = largeHistory().map(message => ({
+			role: message.role,
+			content: message.content ?? "",
+		}));
+		const entered = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		const controller = new AbortController();
+		let completions = 0;
+		let summaries = 0;
+		let commits = 0;
+		let writes = 0;
+		const compactor = new SessionCompactor(
+			dependencies(() => history, {
+				beforeCompact: async (_ctx, signal) => {
+					if (stage === "before") {
+						expect(signal).toBeInstanceOf(AbortSignal);
+						entered.resolve();
+						await release.promise;
+						return { summary: "late preset" };
+					}
+					return undefined;
+				},
+				afterCompact: async (_completion, signal) => {
+					completions++;
+					if (stage === "after") {
+						entered.resolve();
+						await release.promise;
+						expect(signal?.aborted).toBe(true);
+					}
+				},
+				commitHistory: () => {
+					commits++;
+					return true;
+				},
+				persistCompaction: () => {
+					writes++;
+				},
+			}),
+		);
+		compactor.configure({ keepRecentTokens: 100, contextWindow: 1000 });
+		const running = compactor.compactDuringRun(
+			history,
+			{
+				triggerTokens: 0,
+				summarize: async () => {
+					summaries++;
+					if (stage === "summary") {
+						entered.resolve();
+						await release.promise;
+					}
+					return "late summary";
+				},
+			},
+			controller.signal,
+		);
+		try {
+			await entered.promise;
+			controller.abort();
+			const result = await running;
+			expect(result.changed).toBe(false);
+			expect(result.messages).toBe(history);
+			release.resolve();
+			await Bun.sleep(0);
+			expect(completions).toBe(stage === "after" ? 1 : 0);
+			expect(commits).toBe(0);
+			expect(writes).toBe(0);
+			expect(summaries).toBe(stage !== "before" ? 1 : 0);
+		} finally {
+			release.resolve();
+			controller.abort();
+			await running;
+		}
+	}, 2000);
+}

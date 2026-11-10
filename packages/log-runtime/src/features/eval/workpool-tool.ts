@@ -3,6 +3,11 @@
 // Results return in the same order as input items.
 
 import type { Tool, ToolContext, ToolResult } from "@logician/log-core";
+import {
+	EVAL_TIMEOUT_MAX_MS,
+	EVAL_TIMEOUT_MIN_MS,
+	parseEvaluationRequest,
+} from "./eval-request.ts";
 import type {
 	EvalResult,
 	KernelManager,
@@ -20,14 +25,19 @@ export interface WorkpoolDeps {
 	config?: KernelManagerConfig;
 }
 
+const MAX_WORKPOOL_ITEMS = 32;
+
 const workpoolSchema = {
 	type: "object",
+	additionalProperties: false,
 	properties: {
 		items: {
 			type: "array",
 			minItems: 1,
+			maxItems: MAX_WORKPOOL_ITEMS,
 			items: {
 				type: "object",
+				additionalProperties: false,
 				properties: {
 					language: {
 						type: "string",
@@ -40,13 +50,14 @@ const workpoolSchema = {
 					},
 					timeout_ms: {
 						type: "integer",
-						minimum: 100,
+						minimum: EVAL_TIMEOUT_MIN_MS,
+						maximum: EVAL_TIMEOUT_MAX_MS,
 						description: "Timeout in milliseconds.",
 					},
 				},
 				required: ["language", "code"],
 			},
-			description: "Array of code items to execute in parallel.",
+			description: "Bounded batch; Python and JavaScript queues overlap.",
 		},
 	},
 	required: ["items"],
@@ -55,8 +66,8 @@ const workpoolSchema = {
 /**
  * Execute multiple code snippets in parallel across Python/JS kernels.
  *
- * Results are returned in the same order as input items. Each item runs
- * independently — failures in one item don't affect others.
+ * Results are returned in the same order as input items. Each language kernel executes its items sequentially; languages overlap.
+ * Language state is shared. A deadline resets that language kernel.
  *
  * Use cases:
  * - Run the same analysis in multiple languages
@@ -71,86 +82,79 @@ export function createWorkpoolTool(deps: WorkpoolDeps): Tool {
 		label: "Workpool",
 		description:
 			"Execute multiple code snippets in parallel across Python/JS kernels. " +
-			"Results return in input order — failures in one item don't affect others.",
+			"Results return in input order. Items share persistent state within each language; " +
+			"a deadline resets that language kernel.",
 		promptSnippet: "Run multiple evals in parallel",
 		promptGuidelines: [
 			"Use workpool for independent computations that can run concurrently",
 			"Results are ordered by input position, not completion time",
-			"Each item runs independently — one failure doesn't block others",
+			"Each language runs its items in order; Python and JavaScript queues overlap",
 		],
 		readOnly: false,
 		executionMode: "parallel",
 		parameters: workpoolSchema,
 		execute: async (
 			args: Record<string, unknown>,
-			_ctx: ToolContext,
+			ctx: ToolContext,
 		): Promise<ToolResult> => {
-			const rawItems = args.items as unknown[];
-
-			if (!Array.isArray(rawItems) || rawItems.length === 0) {
-				return {
-					content:
-						"Error: items array is required and must have at least one item.",
-					isError: true,
-				};
-			}
-
+			const rawItems = args.items;
+			const invalid = (message: string): ToolResult => ({
+				content: `Error: ${message}`,
+				isError: true,
+			});
+			if (Object.keys(args).some(key => key !== "items"))
+				return invalid("workpool accepts only 'items'.");
+			if (
+				!Array.isArray(rawItems) ||
+				rawItems.length < 1 ||
+				rawItems.length > MAX_WORKPOOL_ITEMS
+			)
+				return invalid(
+					`items must contain 1..${MAX_WORKPOOL_ITEMS} evaluations.`,
+				);
 			const items: WorkpoolItem[] = [];
-			for (const raw of rawItems) {
-				if (
-					typeof raw !== "object" ||
-					raw === null ||
-					!("language" in raw) ||
-					!("code" in raw)
-				)
-					continue;
-				const item = raw as Record<string, unknown>;
-				items.push({
-					language:
-						typeof item.language === "string"
-							? (item.language as "python" | "js")
-							: "python",
-					code: String(item.code),
-					timeoutMs:
-						typeof item.timeoutMs === "number" ? item.timeoutMs : timeoutMs,
+			for (const [index, raw] of rawItems.entries()) {
+				const request = parseEvaluationRequest(raw, {
+					defaultTimeoutMs: timeoutMs,
 				});
+				if (!request.ok) return invalid(`items[${index}]: ${request.error}`);
+				items.push(request.value);
 			}
-
-			if (items.length === 0) {
-				return {
-					content:
-						"Error: all items must have 'language' (python|js) and 'code' (string).",
-					isError: true,
-				};
-			}
-
-			const results: Array<{ index: number; result: EvalResult }> = [];
-
-			// Run all items in parallel
+			const results: Array<{ index: number; result: EvalResult }> = items.map(
+				(_, index) => ({
+					index,
+					result: {
+						status: "error",
+						output: "",
+						error: "Evaluation aborted before execution",
+					},
+				}),
+			);
 			await Promise.all(
-				items.map(async (item, index) => {
-					try {
-						const result = await deps.kernel.eval({
-							language: item.language,
-							code: item.code,
-							timeoutMs: item.timeoutMs,
-						});
-						results.push({ index, result });
-					} catch (err) {
-						results.push({
-							index,
-							result: {
-								status: "error",
-								output: "",
-								error: err instanceof Error ? err.message : String(err),
-							},
-						});
+				(["python", "js"] as const).map(async language => {
+					for (const [index, item] of items.entries()) {
+						if (item.language !== language || ctx.signal?.aborted) continue;
+						try {
+							const result = await deps.kernel.eval({
+								language,
+								code: item.code,
+								timeoutMs: item.timeoutMs,
+								signal: ctx.signal,
+							});
+							results[index] = { index, result };
+						} catch (error) {
+							results[index] = {
+								index,
+								result: {
+									status: "error",
+									output: "",
+									error: error instanceof Error ? error.message : String(error),
+								},
+							};
+						}
 					}
 				}),
 			);
-
-			// Sort by original index
-			results.sort((a, b) => a.index - b.index);
 
 			// Format results
 			const formatted = results.map((r, i) => {
@@ -172,6 +176,7 @@ export function createWorkpoolTool(deps: WorkpoolDeps): Tool {
 
 			return {
 				content: formatted.join("\n\n"),
+				isError: failed > 0,
 				details: {
 					results: results.map(r => ({
 						status: r.result.status,

@@ -11,7 +11,6 @@
 
 import { randomUUID } from "node:crypto";
 import { mkdtempSync } from "node:fs";
-import { readdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -22,11 +21,26 @@ import {
 	type Tool,
 	type ToolResult,
 } from "@logician/log-core";
-import { parseFrontmatter } from "@logician/log-core/frontmatter";
 import { AgentOutputRegistry } from "../../resources/agent-registry.js";
 import { DetachedProcessScope } from "../../utilities/process-scope.ts";
 import { createHubTool } from "../hub/hub-tool.ts";
 import { HubProcessManager } from "../hub/process-manager.ts";
+import type { AgentDefinition } from "./agent-catalog.ts";
+import {
+	createSubagentConcurrencyLimiter,
+	type SubagentConcurrencyLimiter,
+} from "./concurrency-limiter.ts";
+
+export {
+	type AgentDefinition,
+	BUILTIN_AGENTS,
+	loadAgentDefinitions,
+} from "./agent-catalog.ts";
+export {
+	createSubagentConcurrencyLimiter,
+	type SubagentConcurrencyLimiter,
+} from "./concurrency-limiter.ts";
+
 import { createDelegatedConfig } from "./configuration.ts";
 import { createHubMessageBus, type HubMessageBus } from "./hub.ts";
 import {
@@ -38,138 +52,6 @@ import {
 } from "./runtime.ts";
 
 // ── Agent definitions ────────────────────────────────────────────────────────
-
-export interface AgentDefinition {
-	name: string;
-	description: string;
-	/** System prompt body. Empty = generic subagent prompt. */
-	prompt: string;
-	/** Tool-name allowlist. Empty/undefined = all parent tools. */
-	tools?: string[];
-	/** Model override (must be in the parent's model list to take effect). */
-	model?: string;
-	maxIterations?: number;
-	maxExecutionTimeMs?: number;
-	maxToolCalls?: number;
-	toolLimits?: Record<string, number>;
-}
-
-const GENERIC_SUBAGENT_PROMPT =
-	"You are a subagent completing one delegated task. Work autonomously — " +
-	"you cannot ask the user questions. When done, end with a final message " +
-	"that fully reports your findings/results: it is the ONLY thing returned " +
-	"to the caller, so include every detail that matters (paths, names, " +
-	"conclusions). Do not pad it with process narration. A closing line like " +
-	'"the task is complete" with no restated findings returns nothing useful. ' +
-	"Restate the actual result in your final response.";
-
-export const BUILTIN_AGENTS: AgentDefinition[] = [
-	{
-		name: "general",
-		description:
-			"General-purpose agent with the full tool set. Use for multi-step " +
-			"subtasks that need both reading and editing.",
-		prompt: GENERIC_SUBAGENT_PROMPT,
-	},
-	{
-		name: "explorer",
-		description:
-			"Read-only researcher. Locates code, maps structure, answers " +
-			'"where/how is X done" questions without modifying anything.',
-		prompt:
-			`${GENERIC_SUBAGENT_PROMPT}\n\nYou are read-only: explore and report, ` +
-			"never modify. Report concrete file paths and line references.",
-		// Resolved against the parent registry by readOnly flag at spawn time.
-		tools: ["__read_only__"],
-	},
-];
-
-interface AgentFrontmatter {
-	name?: string;
-	description?: string;
-	tools?: string[] | string;
-	model?: string;
-	"max-turns"?: number;
-	"max-execution-seconds"?: number;
-	"max-tool-calls"?: number;
-	"tool-limits"?: Record<string, number>;
-	[key: string]: unknown;
-}
-
-/**
- * Load agent definitions from directories of markdown files (one agent per
- * .md file). Invalid files are skipped silently — agents are optional sugar
- * on top of the built-ins. Later directories and files override earlier ones
- * (and built-ins) by name.
- */
-export async function loadAgentDefinitions(
-	dirs: string[],
-): Promise<AgentDefinition[]> {
-	const byName = new Map<string, AgentDefinition>(
-		BUILTIN_AGENTS.map(a => [a.name, a]),
-	);
-	for (const dir of dirs) {
-		let entries: string[];
-		try {
-			entries = await readdir(dir);
-		} catch {
-			continue;
-		}
-		for (const entry of entries.sort()) {
-			if (!entry.endsWith(".md")) continue;
-			try {
-				const raw = await readFile(join(dir, entry), "utf8");
-				const parsed = parseFrontmatter<AgentFrontmatter>(raw);
-				if (!parsed.ok) continue;
-				const { frontmatter, body } = parsed.value;
-				const name =
-					typeof frontmatter.name === "string"
-						? frontmatter.name
-						: entry.replace(/\.md$/, "");
-				const description =
-					typeof frontmatter.description === "string"
-						? frontmatter.description
-						: "";
-				if (!name || !description) continue;
-				const tools = Array.isArray(frontmatter.tools)
-					? frontmatter.tools.map(String)
-					: typeof frontmatter.tools === "string"
-						? frontmatter.tools.split(",").map(t => t.trim())
-						: undefined;
-				byName.set(name, {
-					name,
-					description,
-					prompt: body.trim() || GENERIC_SUBAGENT_PROMPT,
-					tools: tools?.filter(Boolean),
-					model:
-						typeof frontmatter.model === "string"
-							? frontmatter.model
-							: undefined,
-					maxIterations:
-						typeof frontmatter["max-turns"] === "number"
-							? frontmatter["max-turns"]
-							: undefined,
-					maxExecutionTimeMs:
-						typeof frontmatter["max-execution-seconds"] === "number"
-							? frontmatter["max-execution-seconds"] * 1000
-							: undefined,
-					maxToolCalls:
-						typeof frontmatter["max-tool-calls"] === "number"
-							? frontmatter["max-tool-calls"]
-							: undefined,
-					toolLimits:
-						typeof frontmatter["tool-limits"] === "object" &&
-						frontmatter["tool-limits"] !== null
-							? frontmatter["tool-limits"]
-							: undefined,
-				});
-			} catch {
-				// Skip unreadable definitions.
-			}
-		}
-	}
-	return [...byName.values()];
-}
 
 // ── spawn_agent tool ─────────────────────────────────────────────────────────
 
@@ -197,86 +79,6 @@ interface SpawnCtx {
 	onUpdate?: (delta: string) => void;
 	/** Position within a spawn_agents batch, if run as part of one. */
 	taskIndex?: number;
-}
-
-interface _PendingSpawn {
-	resolve: () => void;
-	reject: (error: Error) => void;
-	signal?: AbortSignal;
-	onAbort?: () => void;
-}
-
-const DEFAULT_CONCURRENCY_LIMIT = 4;
-
-export interface SubagentConcurrencyLimiter {
-	run<T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T>;
-}
-
-export function createSubagentConcurrencyLimiter(
-	maxParallelAgents: number | undefined,
-): SubagentConcurrencyLimiter {
-	let limit = DEFAULT_CONCURRENCY_LIMIT;
-	if (
-		typeof maxParallelAgents === "number" &&
-		Number.isInteger(maxParallelAgents) &&
-		maxParallelAgents > 0
-	) {
-		limit = maxParallelAgents;
-	}
-	let activeCount = 0;
-	const pendingQueue: _PendingSpawn[] = [];
-
-	const drainQueue = (): void => {
-		while (pendingQueue.length > 0 && activeCount < limit) {
-			const next = pendingQueue.shift();
-			if (!next) return;
-			if (next.signal?.aborted) {
-				next.reject(
-					new DOMException("Subagent spawn cancelled.", "AbortError"),
-				);
-				continue;
-			}
-			if (next.onAbort && next.signal) {
-				next.signal.removeEventListener("abort", next.onAbort);
-			}
-			activeCount++;
-			next.resolve();
-		}
-	};
-
-	const acquire = async (signal?: AbortSignal): Promise<void> => {
-		if (signal?.aborted) {
-			throw new DOMException("Subagent spawn cancelled.", "AbortError");
-		}
-		if (activeCount < limit) {
-			activeCount++;
-			return;
-		}
-		await new Promise<void>((resolve, reject) => {
-			const pending: _PendingSpawn = { resolve, reject, signal };
-			if (signal) {
-				pending.onAbort = () => {
-					const index = pendingQueue.indexOf(pending);
-					if (index >= 0) pendingQueue.splice(index, 1);
-					reject(new DOMException("Subagent spawn cancelled.", "AbortError"));
-				};
-				signal.addEventListener("abort", pending.onAbort, { once: true });
-			}
-			pendingQueue.push(pending);
-		});
-	};
-
-	return {
-		async run<T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
-			await acquire(signal);
-			try {
-				return await work();
-			} finally {
-				activeCount--;
-				drainQueue();
-			}
-		},
-	};
 }
 
 function limiterFor(deps: SpawnAgentDeps): SubagentConcurrencyLimiter {

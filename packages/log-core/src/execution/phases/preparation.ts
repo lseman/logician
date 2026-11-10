@@ -1,5 +1,6 @@
 import { resolveAgentSettings } from "../../configuration/agent-settings.ts";
 import { createSystemMessage } from "../../providers/messages.ts";
+import { runCancellableHook } from "../hooks.ts";
 import { withSystemPrompt } from "../messages.ts";
 import { createToolRegistry } from "../tools/registry.ts";
 import type { TurnContext } from "./index.ts";
@@ -27,7 +28,14 @@ type PreparationContext = Pick<
 export async function prepareTurnContext(
 	ctx: PreparationContext,
 ): Promise<void> {
-	const refreshedConfig = await ctx.config.refreshNextTurnConfig?.();
+	const refreshedConfig = ctx.config.refreshNextTurnConfig
+		? await runCancellableHook(
+				"refresh next turn config",
+				ctx.config.signal,
+				signal => ctx.config.refreshNextTurnConfig?.(signal),
+			)
+		: undefined;
+	if (ctx.config.signal?.aborted) return;
 	if (refreshedConfig) {
 		Object.assign(ctx.config, refreshedConfig);
 		ctx.settings = resolveAgentSettings(ctx.config);
@@ -53,13 +61,19 @@ export async function prepareTurnContext(
 		ctx.appendOnlyContext.reset();
 	}
 
-	const prepareResult = await ctx.config.hooks?.prepareNextTurn?.(
-		{
-			messages: ctx.messages,
-			iteration: ctx.iteration,
-			hadToolCalls: (ctx.turn.toolCalls?.length ?? 0) > 0,
-		},
+	if (!ctx.config.hooks?.prepareNextTurn) return;
+	const prepareResult = await runCancellableHook(
+		"prepareNextTurn",
 		ctx.config.signal,
+		hookSignal =>
+			ctx.config.hooks?.prepareNextTurn?.(
+				{
+					messages: ctx.messages,
+					iteration: ctx.iteration,
+					hadToolCalls: (ctx.turn.toolCalls?.length ?? 0) > 0,
+				},
+				hookSignal,
+			),
 	);
 	const prepared = prepareResult?.messages;
 	if (prepared) {

@@ -368,3 +368,278 @@ void test("non-MCP tools can defer schemas while remaining valid execution targe
 	assert.equal(registry.resolveDeferredTools("device").length, 1);
 	assert.equal(registry.toToolDefinitions().length, 2);
 });
+
+void test("registry cache evicts the least recently read result", async () => {
+	const executions: string[] = [];
+	const registry = new ToolRegistry({ cacheSize: 2 });
+	registry.register(
+		makeTool({
+			name: "pure",
+			cacheable: true,
+			execute: async args => {
+				executions.push(String(args.key));
+				return String(args.key);
+			},
+		}),
+	);
+	for (const key of ["a", "b", "a", "c", "a", "b"])
+		await registry.execute(call("pure", { key }));
+	assert.deepEqual(executions, ["a", "b", "c", "b"]);
+});
+
+void test("cached structured results preserve outcomes and isolate mutable metadata", async () => {
+	let executions = 0;
+	const registry = new ToolRegistry();
+	const metadata = { nested: { values: ["original"] } };
+	registry.register(
+		makeTool({
+			name: "pure",
+			cacheable: true,
+			execute: async () => {
+				executions++;
+				return {
+					content: "ok",
+					isError: false,
+					terminate: true,
+					details: metadata,
+				};
+			},
+		}),
+	);
+	const first = await registry.execute(call("pure"));
+	metadata.nested.values.push("caller change");
+	assert.equal(first.details, metadata);
+	const second = await registry.execute(call("pure"));
+	assert.deepEqual(second, {
+		content: "ok",
+		isError: false,
+		terminate: true,
+		details: { nested: { values: ["original"] } },
+	});
+	assert.ok(second.details);
+	(second.details.nested as { values: string[] }).values.push("reader change");
+	const third = await registry.execute(call("pure"));
+	assert.deepEqual(third.details, { nested: { values: ["original"] } });
+	assert.equal(executions, 1);
+});
+
+void test("oversized metadata is returned normally while the registry bypasses cache reuse", async () => {
+	const { ToolResultCache } = await import("../../tools/tool-result-cache.ts");
+	const cache = new ToolResultCache(10, 60_000, 512);
+	const registry = new ToolRegistry({ cache });
+	let executions = 0;
+	registry.register(
+		makeTool({
+			name: "large",
+			cacheable: true,
+			execute: async () => {
+				executions++;
+				return {
+					content: "ok",
+					isError: false,
+					details: { bytes: new Uint8Array(2048) },
+				};
+			},
+		}),
+	);
+	for (let index = 0; index < 2; index++) {
+		const result = await registry.execute(call("large"));
+		assert.equal(result.content, "ok");
+		assert.equal(result.isError, false);
+		assert.ok(result.details);
+		assert.equal((result.details.bytes as Uint8Array).length, 2048);
+	}
+	assert.equal(executions, 2);
+	assert.equal(cache.stats().bytes, 0);
+});
+
+void test("pre-cancelled registry calls cannot reuse cached success or consume its entry", async () => {
+	let executions = 0;
+	const registry = new ToolRegistry();
+	registry.register(
+		makeTool({
+			name: "pure",
+			cacheable: true,
+			execute: async () => {
+				executions++;
+				return "cached";
+			},
+		}),
+	);
+	await registry.execute(call("pure"));
+	const parent = new AbortController();
+	parent.abort("cancelled by the user");
+	const result = await registry.execute(call("pure"), {
+		signal: parent.signal,
+	});
+	assert.equal(result.isError, true);
+	assert.match(result.content, /cancelled by the user/);
+	assert.equal(registry.getCacheStats()?.hits, 0);
+	assert.equal((await registry.execute(call("pure"))).content, "cached");
+	assert.equal(executions, 1);
+});
+
+for (const ending of ["success", "cancel"] as const) {
+	void test(`registry progress delivery closes after ${ending}, including late callbacks`, async () => {
+		const entered = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<string>();
+		const parent = new AbortController();
+		let update: ((text: string) => void) | undefined;
+		const updates: string[] = [];
+		let executions = 0;
+		const registry = new ToolRegistry();
+		registry.register(
+			makeTool({
+				name: "pure",
+				cacheable: true,
+				execute: async (_args, ctx) => {
+					executions++;
+					update = ctx.onUpdate;
+					update?.("active");
+					entered.resolve();
+					return release.promise;
+				},
+			}),
+		);
+		const running = registry.execute(call("pure"), {
+			signal: parent.signal,
+			onUpdate: text => {
+				updates.push(text);
+			},
+		});
+		await entered.promise;
+		if (ending === "cancel") parent.abort("stop now");
+		else release.resolve("done");
+		const result = await running;
+		assert.equal(result.isError === true, ending === "cancel");
+		if (ending === "cancel") assert.match(result.content, /stop now/);
+		update?.("late");
+		release.resolve("late cache candidate");
+		await Bun.sleep(0);
+		assert.deepEqual(updates, ["active"]);
+		if (ending === "cancel") {
+			registry.register(
+				makeTool({
+					name: "pure",
+					cacheable: true,
+					execute: async () => {
+						executions++;
+						return "fresh";
+					},
+				}),
+			);
+			assert.equal((await registry.execute(call("pure"))).content, "fresh");
+			assert.equal(executions, 2);
+		}
+	});
+}
+
+for (const source of ["owner", "call"] as const) {
+	void test(`registry composes distinct signals so ${source} cancellation reaches active work`, async () => {
+		const owner = new AbortController();
+		const caller = new AbortController();
+		const entered = Promise.withResolvers<AbortSignal | undefined>();
+		const registry = new ToolRegistry({ signal: owner.signal });
+		registry.register(
+			makeTool({
+				name: "wait",
+				execute: async (_args, ctx) => {
+					entered.resolve(ctx.signal);
+					return new Promise<string>(() => {});
+				},
+			}),
+		);
+		const running = registry.execute(call("wait"), { signal: caller.signal });
+		const signal = await entered.promise;
+		(source === "owner" ? owner : caller).abort(`${source} cancelled`);
+		const result = await running;
+		assert.equal(signal?.aborted, true);
+		assert.equal(result.isError, true);
+		assert.match(result.content, new RegExp(`${source} cancelled`));
+		assert.equal((source === "owner" ? caller : owner).signal.aborted, false);
+	});
+}
+
+void test("a live per-call signal cannot hide pre-aborted owner cancellation behind cached success", async () => {
+	const owner = new AbortController();
+	const registry = new ToolRegistry({ signal: owner.signal });
+	let executions = 0;
+	registry.register(
+		makeTool({
+			name: "pure",
+			cacheable: true,
+			execute: async () => {
+				executions++;
+				return "cached";
+			},
+		}),
+	);
+	await registry.execute(call("pure"));
+	owner.abort("runtime stopped");
+	const result = await registry.execute(call("pure"), {
+		signal: new AbortController().signal,
+	});
+	assert.equal(result.isError, true);
+	assert.match(result.content, /runtime stopped/);
+	assert.equal(executions, 1);
+	assert.equal(registry.getCacheStats()?.hits, 0);
+});
+
+void test("cancelling one registry call leaves its owner and concurrent sibling live", async () => {
+	const owner = new AbortController();
+	const first = new AbortController();
+	const second = new AbortController();
+	const entered = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<string>();
+	const signals: AbortSignal[] = [];
+	const registry = new ToolRegistry({ signal: owner.signal });
+	registry.register(
+		makeTool({
+			name: "wait",
+			execute: async (_args, ctx) => {
+				assert.ok(ctx.signal);
+				signals.push(ctx.signal);
+				if (signals.length === 2) entered.resolve();
+				return release.promise;
+			},
+		}),
+	);
+	const a = registry.execute(call("wait"), { signal: first.signal });
+	const b = registry.execute(call("wait"), { signal: second.signal });
+	try {
+		await entered.promise;
+		first.abort("one caller cancelled");
+		assert.equal((await a).isError, true);
+		assert.equal(owner.signal.aborted, false);
+		const sibling = signals[1];
+		assert.ok(sibling);
+		assert.equal(sibling.aborted, false);
+		release.resolve("sibling completed");
+		assert.equal((await b).content, "sibling completed");
+	} finally {
+		release.resolve("cleanup");
+		owner.abort();
+		await Promise.all([a, b]);
+	}
+});
+
+void test("invalid tool deadlines return errors without starting extension work", async () => {
+	for (const timeoutMs of [-1, Number.NaN, Infinity, 2_147_483_648]) {
+		const registry = new ToolRegistry();
+		let executions = 0;
+		registry.register(
+			makeTool({
+				name: "invalid",
+				timeoutMs,
+				execute: async () => {
+					executions++;
+					return "must not execute";
+				},
+			}),
+		);
+		const result = await registry.execute(call("invalid"));
+		assert.equal(result.isError, true);
+		assert.match(result.content, /timeout.*finite number/);
+		assert.equal(executions, 0);
+	}
+});

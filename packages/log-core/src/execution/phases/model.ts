@@ -2,12 +2,17 @@ import type { AgentMessage, Message } from "../../contracts/messages.ts";
 import { checkBudget } from "../../policy/exit-path.ts";
 import { convertToLlm as defaultConvertToLlm } from "../../providers/messages.ts";
 
+import { runCancellableHook } from "../hooks.ts";
 import { emitMessagePair } from "../messages.ts";
 
 import { processProviderResponse } from "../provider/response.ts";
 
 import { requestAssistantTurn } from "../provider/turn.ts";
-import { budgetExhaustedOutcome, recordBudgetExhaustion } from "./outcomes.ts";
+import {
+	budgetExhaustedOutcome,
+	checkRunAbort,
+	recordBudgetExhaustion,
+} from "./outcomes.ts";
 import { isSteeringInterrupt, STEERING_INTERRUPT_SUMMARY } from "./steering.ts";
 import { intervene } from "./support.ts";
 import {
@@ -41,14 +46,23 @@ export async function applySoftToolRequirements(
 	ctx: TurnContext,
 ): Promise<PhaseOutcome> {
 	const toolNames = ctx.registry.list().map(t => t.name);
-	const toolChoice = await ctx.config.hooks?.getToolChoice?.(
-		{
-			messages: ctx.messages as Message[],
-			iteration: ctx.iteration,
-			availableTools: toolNames,
-		},
-		ctx.config.signal,
-	);
+	const toolChoice = ctx.config.hooks?.getToolChoice
+		? await runCancellableHook(
+				"get tool choice",
+				ctx.config.signal,
+				hookSignal =>
+					ctx.config.hooks?.getToolChoice?.(
+						{
+							messages: ctx.messages as Message[],
+							iteration: ctx.iteration,
+							availableTools: toolNames,
+						},
+						hookSignal,
+					),
+			)
+		: undefined;
+	const abort = await checkRunAbort(ctx);
+	if (abort.kind !== "continue") return abort;
 	if (toolChoice && "hard" in toolChoice) {
 		ctx.softToolManager.reset();
 		ctx.turn.toolChoice = toolChoice.toolChoice;
@@ -109,14 +123,23 @@ export async function requestProviderTurn(
 	// `messages`, or a transient injection (e.g. memory retrieval context)
 	// silently becomes part of durable history. Persistent edits belong in
 	// prepareNextTurn/beforeAgentStart instead.
-	const transformResult = await ctx.config.hooks?.transformContext?.(
-		{
-			messages: ctx.messages as AgentMessage[],
-			iteration: ctx.iteration,
-			signal: ctx.config.signal,
-		},
-		ctx.config.signal,
-	);
+	const transformResult = ctx.config.hooks?.transformContext
+		? await runCancellableHook(
+				"transform context",
+				ctx.config.signal,
+				hookSignal =>
+					ctx.config.hooks?.transformContext?.(
+						{
+							messages: ctx.messages as AgentMessage[],
+							iteration: ctx.iteration,
+							signal: hookSignal,
+						},
+						hookSignal,
+					),
+			)
+		: undefined;
+	const abort = await checkRunAbort(ctx);
+	if (abort.kind !== "continue") return abort;
 	const requestMessages = transformResult?.messages as Message[] | undefined;
 
 	const turnResult = await requestAssistantTurn({
@@ -193,6 +216,9 @@ export async function processAssistantResponse(
 		emit: ctx.emit,
 		config: ctx.config,
 	});
+
+	const abort = await checkRunAbort(ctx);
+	if (abort.kind !== "continue") return abort;
 
 	if (!processResult.success) {
 		return {

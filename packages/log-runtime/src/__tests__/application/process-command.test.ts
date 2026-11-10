@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { executeProcessCommand } from "../../application/services/process-command.ts";
+import { executeProcessCommand } from "../../application/commands/process-command.ts";
 
 describe("executeProcessCommand", () => {
 	test("captures combined command output and exit status", async () => {

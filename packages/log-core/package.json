@@ -15,6 +15,7 @@
 		"./permissions": "./src/tools/permissions.ts",
 		"./protocol": "./src/contracts/protocol.ts",
 		"./events": "./src/contracts/events.ts",
+		"./observers": "./src/lifecycle/observers.ts",
 		"./event-journal": "./src/events/event-journal.ts",
 		"./types-messages": "./src/contracts/messages.ts",
 		"./types-config": "./src/contracts/config.ts",

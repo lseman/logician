@@ -15,6 +15,7 @@ import type {
 import type { AgentHooks } from "../../contracts/messages.ts";
 import type { GenerateOptions } from "../../providers/backend.ts";
 import type { AgentLoopConfig } from "../config.ts";
+import { runCancellableHook } from "../hooks.ts";
 
 export interface ProviderOptionsContext {
 	toolDefinitions: Record<string, unknown>[];
@@ -86,10 +87,19 @@ export function buildProviderRequestOptions(
 		cacheRetention: requestCacheRetention,
 		metadata: requestMetadata,
 		transformPayload: async basePayload => {
-			const result = await payloadHook?.({
-				model: config.model ?? "",
-				payload: basePayload,
-			});
+			signal?.throwIfAborted();
+			const result = payloadHook
+				? await runCancellableHook(
+						"before provider payload",
+						signal,
+						hookSignal =>
+							payloadHook(
+								{ model: config.model ?? "", payload: basePayload },
+								hookSignal,
+							),
+					)
+				: undefined;
+			signal?.throwIfAborted();
 			return result?.payload ?? basePayload;
 		},
 	};

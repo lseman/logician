@@ -31,8 +31,9 @@ for (const synchronous of [false, true]) {
 		let completed = false;
 		const backend = new FakeBackend([
 			async (_messages, options) => {
-				options.callbacks?.onDelta?.("one");
+				// Queue pending delivery before the failure; later callbacks are closed.
 				options.callbacks?.onDelta?.("two");
+				options.callbacks?.onDelta?.("one");
 				ready.resolve();
 				// Allow rejected deliveries to settle before generation finishes.
 				await new Promise(resolve => setTimeout(resolve, 0));

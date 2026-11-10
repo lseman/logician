@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { RuntimeRules } from "../../application/services/runtime-rules.ts";
+import { RuntimeRules } from "../../application/rules/runtime-rules.ts";
 
 function fixture(label: string, question = false) {
 	const root = mkdtempSync("/tmp/logician-runtime-rules-");

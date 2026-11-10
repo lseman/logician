@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { RuntimeStartupCoordinator } from "../../application/services/startup-coordinator.ts";
+import { RuntimeStartupCoordinator } from "../../application/lifecycle/startup-coordinator.ts";
 
 describe("RuntimeStartupCoordinator", () => {
 	test("joins concurrent callers onto one initialization", async () => {
@@ -66,4 +66,36 @@ test("startup reset aborts the superseded owner's signal", async () => {
 	await startup.ensure();
 	expect(signals[1].aborted).toBe(false);
 	expect(signals[1]).not.toBe(signals[0]);
+});
+
+test("reset releases old startup waiters before an uncooperative initializer settles", async () => {
+	const entered = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	let calls = 0;
+	const startup = new RuntimeStartupCoordinator(async () => {
+		if (++calls === 1) {
+			entered.resolve();
+			await release.promise;
+		}
+	});
+	const first = startup.ensure();
+	const joined = startup.ensure();
+	try {
+		await entered.promise;
+		startup.reset();
+		const settled = await Promise.race([
+			Promise.all([first, joined]).then(() => true),
+			Bun.sleep(100).then(() => false),
+		]);
+		expect(settled).toBe(true);
+		await startup.ensure();
+		expect(calls).toBe(2);
+		release.resolve();
+		await Bun.sleep(0);
+		await startup.ensure();
+		expect(calls).toBe(2);
+	} finally {
+		release.resolve();
+		await Promise.all([first, joined]);
+	}
 });

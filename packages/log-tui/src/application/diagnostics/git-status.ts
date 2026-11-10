@@ -1,3 +1,4 @@
+import { AsyncRefresh } from "../runtime/async-refresh.ts";
 // ── Git status helpers ────────────────────────────────────────────────────
 // Nonblocking, bounded Git reads and lifecycle-owned footer refreshes.
 
@@ -34,13 +35,26 @@ export interface GitStatusSnapshot {
 	removedLines: number;
 }
 
-export async function getGitStatus(
+export function getGitStatus(
 	cwd = process.cwd(),
 	signal?: AbortSignal,
 ): Promise<GitStatusSnapshot> {
+	return readGitStatus(cwd, signal, true);
+}
+
+async function readGitStatus(
+	cwd: string,
+	signal: AbortSignal | undefined,
+	detailed: boolean,
+): Promise<GitStatusSnapshot> {
 	try {
 		const output = await git(
-			["status", "--porcelain=v2", "--branch"],
+			[
+				"status",
+				"--porcelain=v2",
+				"--branch",
+				...(detailed ? [] : ["--untracked-files=no"]),
+			],
 			cwd,
 			signal,
 		);
@@ -76,14 +90,15 @@ export async function getGitStatus(
 		}
 		let addedLines = 0;
 		let removedLines = 0;
-		try {
-			const numstat = await git(["diff", "--numstat", "HEAD"], cwd, signal);
-			for (const line of numstat.split("\n")) {
-				const [added, removed] = line.split("\t");
-				if (/^\d+$/.test(added)) addedLines += Number(added);
-				if (/^\d+$/.test(removed)) removedLines += Number(removed);
-			}
-		} catch {}
+		if (detailed)
+			try {
+				const numstat = await git(["diff", "--numstat", "HEAD"], cwd, signal);
+				for (const line of numstat.split("\n")) {
+					const [added, removed] = line.split("\t");
+					if (/^\d+$/.test(added)) addedLines += Number(added);
+					if (/^\d+$/.test(removed)) removedLines += Number(removed);
+				}
+			} catch {}
 		return {
 			branch,
 			commit,
@@ -110,8 +125,11 @@ export async function getGitStatus(
 	}
 }
 
-export async function getGitVersion(): Promise<string> {
-	const status = await getGitStatus();
+export async function getGitVersion(
+	cwd = process.cwd(),
+	signal?: AbortSignal,
+): Promise<string> {
+	const status = await readGitStatus(cwd, signal, false);
 	if (!status.commit) return "";
 	const dirty = status.modified || status.staged ? " dirty" : "";
 	return `${status.branch || status.commit}@${status.commit}${dirty}`;
@@ -119,35 +137,18 @@ export async function getGitVersion(): Promise<string> {
 
 /** One reader at a time; refreshes during a read request one fresh follow-up. */
 export class GitStatusMonitor {
-	private readonly controller = new AbortController();
-	private running: Promise<void> | undefined;
-	private dirty = false;
+	private readonly refreshes: AsyncRefresh<GitStatusSnapshot>;
 	constructor(
-		private readonly publish: (status: GitStatusSnapshot) => void,
-		private readonly read = getGitStatus,
-		private readonly cwd = process.cwd(),
-	) {}
+		publish: (status: GitStatusSnapshot) => void,
+		read = getGitStatus,
+		cwd = process.cwd(),
+	) {
+		this.refreshes = new AsyncRefresh(signal => read(cwd, signal), publish);
+	}
 	refresh(): Promise<void> {
-		if (this.controller.signal.aborted) return Promise.resolve();
-		this.dirty = true;
-		this.running ??= this.flush().finally(() => {
-			this.running = undefined;
-		});
-		return this.running;
+		return this.refreshes.refresh();
 	}
 	dispose(): void {
-		this.dirty = false;
-		this.controller.abort();
-	}
-	private async flush(): Promise<void> {
-		while (this.dirty && !this.controller.signal.aborted) {
-			this.dirty = false;
-			try {
-				const status = await this.read(this.cwd, this.controller.signal);
-				if (!this.controller.signal.aborted) this.publish(status);
-			} catch {
-				// Footer diagnostics must not interrupt a turn or produce unhandled rejections.
-			}
-		}
+		this.refreshes.dispose();
 	}
 }

@@ -5,7 +5,9 @@
 // Adapted from oh-my-pi's TodoPhase/TodoItem model with:
 //   - details/notes fields on tasks for richer metadata
 //   - completion transitions tracking (phase + content per update)
-//   - session persistence via branch entries
+// Runtime task lists are ephemeral; callers own any persistence policy.
+
+import { notifyObserver } from "@logician/log-core/observers";
 
 /** Status values for phased todo tasks. */
 export type TaskStatus =
@@ -39,31 +41,14 @@ export interface TodoCompletionTransition {
 	content: string;
 }
 
-let phases: TaskPhase[] = [];
-let nextId = 1;
-const listeners = new Set<(phases: TaskPhase[]) => void>();
-
-function clonePhases(source: readonly TaskPhase[] = phases): TaskPhase[] {
+function clonePhases(source: readonly TaskPhase[]): TaskPhase[] {
 	return source.map(phase => ({
 		name: phase.name,
-		tasks: phase.tasks.map(task => ({ ...task })),
+		tasks: phase.tasks.map(task => ({
+			...task,
+			...(task.notes ? { notes: [...task.notes] } : {}),
+		})),
 	}));
-}
-
-export function getTasks(): TaskPhase[] {
-	return clonePhases();
-}
-
-export function onTodosChanged(cb: (phases: TaskPhase[]) => void): () => void {
-	listeners.add(cb);
-	return () => listeners.delete(cb);
-}
-
-/** All tasks that transitioned to completed between the previous and current snapshot. */
-let lastCompletedTransitions: TodoCompletionTransition[] = [];
-
-export function getCompletedTransitions(): readonly TodoCompletionTransition[] {
-	return lastCompletedTransitions;
 }
 
 export interface TaskMutationContext {
@@ -77,58 +62,95 @@ export interface TaskMutationResult<T> {
 	changed: boolean;
 }
 
-/**
- * Apply one atomic task-state transaction. Failed/no-op actions discard the
- * draft and allocated ids; successful actions publish one immutable snapshot.
- */
-export function mutateTasks<T>(
-	mutation: (context: TaskMutationContext) => TaskMutationResult<T>,
-): T {
-	const draft = clonePhases();
-	let draftNextId = nextId;
-	const ctx: TaskMutationContext = {
-		phases: draft,
-		allocateId: () => draftNextId++,
-		resetIds: () => {
-			draftNextId = 1;
-		},
-	};
-	const result = mutation(ctx);
+/** Owns one task list, atomic mutations, completion transitions, and observers. */
+export class TaskStore {
+	private phases: TaskPhase[] = [];
+	private nextId = 1;
+	private transitions: TodoCompletionTransition[] = [];
+	private readonly listeners = new Set<
+		(phases: TaskPhase[], transitions: TodoCompletionTransition[]) => void
+	>();
 
-	if (!result.changed) return result.value;
-
-	// Compute completion transitions: tasks that were not completed before but are now.
-	const prevCompleted = new Set<string>();
-	const prevPhases = phases;
-	for (const phase of prevPhases) {
-		for (const task of phase.tasks) {
-			if (task.status === "completed") {
-				prevCompleted.add(`${phase.name}\u0000${task.content}`);
-			}
-		}
+	getTasks(): TaskPhase[] {
+		return clonePhases(this.phases);
 	}
-	const transitions: TodoCompletionTransition[] = [];
-	for (const phase of draft) {
-		for (const task of phase.tasks) {
-			if (
-				task.status === "completed" &&
-				!prevCompleted.has(`${phase.name}\u0000${task.content}`)
-			) {
-				transitions.push({ phase: phase.name, content: task.content });
-			}
-		}
+	getCompletedTransitions(): TodoCompletionTransition[] {
+		return this.transitions.map(item => ({ ...item }));
 	}
-	lastCompletedTransitions = transitions;
-
-	phases = ctx.phases;
-	nextId = draftNextId;
-	const snapshot = clonePhases();
-	for (const listener of listeners) {
-		try {
-			listener(clonePhases(snapshot));
-		} catch (error) {
-			console.error("[todo] change listener failed:", error);
-		}
+	onTodosChanged(
+		listener: (
+			phases: TaskPhase[],
+			transitions: TodoCompletionTransition[],
+		) => void,
+	): () => void {
+		this.listeners.add(listener);
+		return () => this.listeners.delete(listener);
 	}
-	return result.value;
+	clear(): void {
+		this.mutateTasks(ctx => {
+			ctx.phases.length = 0;
+			ctx.resetIds();
+			return { value: undefined, changed: true };
+		});
+	}
+	mutateTasks<T>(
+		mutation: (context: TaskMutationContext) => TaskMutationResult<T>,
+	): T {
+		const draft = clonePhases(this.phases);
+		let draftNextId = this.nextId;
+		const ctx: TaskMutationContext = {
+			phases: draft,
+			allocateId: () => draftNextId++,
+			resetIds: () => {
+				draftNextId = 1;
+			},
+		};
+		const result = mutation(ctx);
+		if (!result.changed) return result.value;
+		const previous = new Set(
+			this.phases.flatMap(phase =>
+				phase.tasks
+					.filter(task => task.status === "completed")
+					.map(task => JSON.stringify([phase.name, task.content])),
+			),
+		);
+		const transitions = ctx.phases.flatMap(phase =>
+			phase.tasks
+				.filter(
+					task =>
+						task.status === "completed" &&
+						!previous.has(JSON.stringify([phase.name, task.content])),
+				)
+				.map(task => ({ phase: phase.name, content: task.content })),
+		);
+		this.phases = clonePhases(ctx.phases);
+		this.nextId = draftNextId;
+		this.transitions = transitions;
+		const snapshot = this.getTasks();
+		for (const listener of this.listeners) {
+			notifyObserver(
+				() =>
+					listener(
+						clonePhases(snapshot),
+						transitions.map(item => ({ ...item })),
+					),
+				undefined,
+				error => console.error("[todo] change listener failed:", error),
+			);
+		}
+		return result.value;
+	}
 }
+
+/** Compatibility store for standalone callers; runtimes inject their own store. */
+export const defaultTaskStore = new TaskStore();
+export const getTasks = (): TaskPhase[] => defaultTaskStore.getTasks();
+export const getCompletedTransitions =
+	(): readonly TodoCompletionTransition[] =>
+		defaultTaskStore.getCompletedTransitions();
+export const onTodosChanged = (
+	listener: (phases: TaskPhase[]) => void,
+): (() => void) => defaultTaskStore.onTodosChanged(listener);
+export const mutateTasks = <T>(
+	mutation: (context: TaskMutationContext) => TaskMutationResult<T>,
+): T => defaultTaskStore.mutateTasks(mutation);

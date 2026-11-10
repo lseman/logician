@@ -1,57 +1,121 @@
 # Logician modernization handoff
 
-Recorded 2026-11-09. The broader modernization effort is **unfinished**. This handoff records recovered session evidence; no implementation changes or fresh test runs were made while preparing it.
+Updated 2026-11-10 at the user's request to write a handoff and commit progress.
+The modernization goal remains **active and unfinished**.
 
-## Objective and scope
+## Scope and starting points
 
-Improve Logician's agent harness and overall architecture using `repos/pi` and `repos/oh-my-pi` as references. Subsequent requests included better hooks and execution phases, native default hooks plus Claude Code compatibility, implementing or verifying Snapcompact, and broader modernization informed by current research. Later session summaries also included sandboxing, Auto, `/goal`, modularity, and responsiveness.
+Improve the harness, organization, modularity, responsiveness, sandbox, Auto,
+and `/goal`, informed by local pi/oh-my-pi references and primary research.
+Preserve the full scope; green CI does not prove completion.
 
-The previous session explicitly left the broad goal active. Do not infer that all these areas are complete from passing tests for individual changes.
+Start with [Modernization Status](docs/architecture/modernization-status.md),
+[runtime design decisions](docs/architecture/modernization.md), and the
+[chronological evidence log](docs/design/harness-improvements.md). Historical
+entries verify the source at their recorded time, not every later change.
 
-## Last completed work
+## Implemented checkpoint
 
-The last final report states that permission approvals now cancel with their turn, release pending waiters, close the matching TUI popup, and prevent late answers from granting session access. It reported full CI passing with **1,941 tests and zero failures**.
+- Reorganized runtime composition into commands, configuration, conversation,
+  delegation, events, goals, lifecycle, resources, rules, and tasks. Extracted
+  concrete provider, tool, evaluation, and TUI owners while preserving imports.
+- Hardened provider cancellation, stream framing, bounded response diagnostics,
+  streamed tool calls, retry classification, sink failures, and late callbacks.
+- Improved tool caching, mutation serialization/receipts, read outcomes,
+  native edit/write adapters, syntax checks, and task-store lifecycle.
+- Improved sandbox policy, asynchronous detection, host behavior, process
+  cancellation, output capture, exit/signal diagnostics, and direct-command
+  status lifecycle. Isolation, execution, detection, and collection have owners.
+- Audited Auto settings propagation and active-turn snapshots. Core settings
+  share one update path; preferences remain distinct from effective policies.
+- Improved goal attempt persistence, independent evaluation, evidence bounds,
+  pause/save acknowledgment, cancellation, session isolation, and recovery.
+  Restored goals remain paused and require explicit resume.
+- Added evaluation admission and kernel cancellation/protocol handling,
+  completion/wait validation, live endpoint/model lookup, consumption, and
+  JSON parse-status reporting (not schema validation).
+- Hardened SDK deadline validation, stalled-generation recovery, idempotent
+  disposal, and two-second SIGKILL escalation. Made the real SDK transport
+  test offline with an explicit tokenizer fixture.
+- Extracted bash output preparation; fixed asynchronous artifact-copy fallback
+  and preparation rejection that could leave a command unresolved.
+- Shared passive-observer isolation across events, goals, tasks, and transcript.
+  Improved TUI settings, completion freshness, Git refreshes, and cancellation.
 
-Earlier completed passes reported fixes for cancelled question popups, stale configuration reads, serialized and cancellable `cfg://` writes, and runtime rule lifecycle isolation. These are historical reports, not a fresh audit of the current tree.
+See individual evidence-log entries for exact contracts and limitations.
 
-## Work in progress when the session ended
+## Latest verified evidence
 
-The final pass addressed the `ask` tool dropping its execution signal before calling its question handler. The session reports forwarding that signal and adding a cancellation scope so an unanswered legacy handler cannot hold the call open.
+- Full `bun run ci`: **2,150 Bun + 71 EoH = 2,221 tests**, zero failures,
+  including static, dependency/cycle, and documentation gates.
+  Log: `/home/seman/.cache/logician-validation/transcript-observers-ci.log`.
+  Production source is unchanged since that successful run.
+- Source-path check: **76 references / 30 pages / 876 source files**.
+  A fresh rendered docs build and source-path check passed during handoff
+  preparation. Build log: `/home/seman/.cache/logician-validation/handoff-docs-build.log`.
+- Current-source real-CLI smoke: **9/9 expected outcomes**, three positives,
+  six controls, 29 scripted requests, no fixture request-contract errors.
+  Auto continued its truncated response; Minimal stopped.
+  Report: `/home/seman/.cache/logician-validation/smoke-current-d2x7Gm/smoke-report.json`.
+- Goal HTTP recovery: **100/100 checks in 19.27 seconds**, 50 orderly restores
+  and 50 SIGKILL/fresh-process restores.
+  Log: `/home/seman/.cache/logician-validation/goal-recovery-repeat-current.log`.
+- Earlier HTTP soak: 500 verified steps, 1,000 requests, nine history restores,
+  matching scoped source hashes.
+  Report: `/home/seman/.cache/logician-validation/soak-current-zRLxNf/logician-harness-soak-uThBw0/soak-report.json`.
+  It predates subsequent sandbox/SDK/bash/transcript changes. Its scripted
+  Minimal workload omits optional policies.
+- The latest bounded check of `http://127.0.0.1:8080/v1/models` still refused
+  connection. No new live Auto or goal-evaluator calibration was possible.
 
-Tests were added for gateway withdrawal, late answers, cancellation before publication, and a real tool deadline through `ToolRegistry` → `ask` → `InteractionGateway`. The registry test was added in:
+Artifacts above are local, outside Git, and may not exist on another machine.
+Scripted reliability and short repeated recovery are not live quality scores,
+controlled speedups, leak proofs, or long-duration goal evidence.
 
-`packages/log-runtime/src/__tests__/features/ask/ask.test.ts`
+## Remaining work
 
-The last announced validation command was `bun run ci`, with output redirected to `/tmp/ask-cancel-final-ci.log`. The transcript ended without a final completion report or an observed overall exit status for that run.
+1. Audit the full original requirements against current authoritative evidence.
+   Use the status page to choose concrete work; do not shrink success to CI.
+2. Finish capability/settings integration and sandbox exposure audits. Ordinary
+   host tools remain outside sandbox profiles. SDK close is synchronous and
+   targets the worker child, not arbitrary descendants or awaited shutdown.
+3. Continue organizing large modules at cohesive responsibilities. The last
+   turn inspected `features/commands/slash-commands.ts` only: **no command-catalog
+   edits or extraction were started**. Most of that file is metadata; avoid
+   splitting it arbitrarily just to reduce line count.
+4. Run representative latency and longer-duration goal recovery workloads.
+5. When a model endpoint works, perform matched task-level Auto comparisons
+   and evaluator calibration with independent graders and model/task/budget
+   provenance, following the agent evaluation guide.
+6. Preserve limits: completion JSON hints report parsing; full-output retention
+   is not universally memory bounded; recovery does not prove power-loss safety
+   or exactly-once external effects.
 
-During handoff preparation, that log contained **1,874 passing tests, zero failures** for one test runner, followed by **71 passing tests, zero failures** for `log-eoh`, ending with that package's exit code 0. These are useful partial results, but do not independently establish that the entire CI command succeeded. The temporary log may not survive cleanup.
+Local references: pi `ea1cfcc4c`, oh-my-pi `21f1188cf8`. Primary source links
+are in the evaluation guide and evidence log. These revisions do not establish
+latest upstream state or state-of-the-art task performance.
 
-## Outstanding verification
+## Git and execution precautions
 
-- Confirm the final `ask` cancellation change is complete and passes current full CI.
-- Live-model evaluation was unavailable because the local model endpoint was offline. Its current availability has not been checked.
-- Audit completion against the full modernization scope; the prior session never signed off the overall effort.
-- Review and deliberately commit/publish the intended changes when authorized. The current working tree contains substantial modified, deleted, and untracked files, including submodule changes. Preserve them; they are not disposable cleanup.
+- Checkpoint parent: `5e23cca6` on `main`. The user authorized committing
+  progress, not pushing. Root docs/package changes are included.
+- **Excluded and preserved:** `ecosystem/graphician` at `65b97db` and
+  `ecosystem/legroom` at `72af7ac`. Both contain extensive independent dirty
+  and untracked work. Do not reset/stash/stage their pointers or commit their
+  contents incidentally. Root validation used those current worktrees; clean
+  clone reproducibility of their external changes is not established here.
+- `.codegraph/` was absent. Recheck on resume; use CodeGraph first if present,
+  otherwise `rg`. No subagents were spawned.
+- No validation process remains running. Never edit source during validation
+  or restart a live process solely because an observation timed out.
+- `/tmp` has intermittently produced EDQUOT. Create private scratch under
+  `/home/seman/.cache/logician-validation`, set `TMPDIR` for CI, and keep
+  logs outside scratch. Remove only exact task-created scratch after terminal
+  completion; preserve reports and user files.
+- Earlier empty PID fixture failures did not establish quota as their precise
+  cause: a later small write succeeded. Logs remain. Verification fixtures now
+  honor `tmpdir()`; the SDK transport fixture forbids tokenizer downloads.
+- Prefer `apply_patch`; shell heredocs have also hit the temporary-file quota.
+  Do not clean unrelated work or historical evidence.
 
-## Repository state observed
-
-- Branch: `main`, five commits ahead of the locally recorded `origin/main` tracking ref. No fetch was performed.
-- HEAD: `9dded768` — `fix(agent-loop): break turn continuation when no more work to do`.
-- The working tree is extensively dirty; completion and commit status are separate questions.
-
-## Resume sequence
-
-1. Inspect current Git state and preserve existing work. Re-read applicable instructions. If `.codegraph/` exists at the repository root, use CodeGraph before locating or reading code; otherwise skip it.
-2. Review the final `ask` cancellation implementation and its regression tests, then run the appropriate checks and `bun run ci` with a recorded overall exit status.
-3. Recover the broader backlog and assess each original requirement against current implementation and verification evidence.
-4. Recheck the configured local model endpoint and complete live-model evaluation when available.
-5. Report remaining gaps explicitly; do not mark the broad goal complete solely because CI passes.
-
-## Provenance
-
-Previous Codex session: `01a1bfa2-dc25-7bd0-b1d2-a35e0abf812c`.
-
-Local transcript:
-`/home/seman/.codex/sessions/2026/11/09/rollout-2026-11-09T06-28-03-01a1bfa2-dc25-7bd0-b1d2-a35e0abf812c.jsonl`
-
-This handoff was requested after checking that transcript and the current Git status. The user has requested documentation here, not resumption of implementation work.
+Session/thread: `01a1bfa2-dc25-7bd0-b1d2-a35e0abf812c`.

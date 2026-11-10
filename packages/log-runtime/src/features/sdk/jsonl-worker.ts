@@ -11,12 +11,14 @@ interface Generation {
 	lines: Interface;
 	pending: Map<string, PendingRequest>;
 	stderr: string;
+	disposed: boolean;
 }
 
 /** Owns process generations and request settlement; adapters own protocol payloads. */
 export class JsonlWorker {
 	private current?: Generation;
 	private nextId = 0;
+	private readonly timeoutMs: number;
 	constructor(
 		private readonly options: {
 			name: string;
@@ -25,7 +27,19 @@ export class JsonlWorker {
 			timeoutMs?: number;
 			initialize?: Record<string, unknown>;
 		},
-	) {}
+	) {
+		const timeoutMs =
+			options.timeoutMs === undefined ? 30_000 : options.timeoutMs;
+		if (
+			!Number.isSafeInteger(timeoutMs) ||
+			timeoutMs < 1 ||
+			timeoutMs > 2_147_483_647
+		)
+			throw new RangeError(
+				"SDK timeout must be an integer from 1 to 2147483647 ms",
+			);
+		this.timeoutMs = timeoutMs;
+	}
 
 	async request(
 		payload: Record<string, unknown>,
@@ -34,10 +48,13 @@ export class JsonlWorker {
 		// Serialize before registering a timer or starting a process.
 		const line = `${JSON.stringify({ ...payload, id })}\n`;
 		const generation = this.ensureStarted();
-		const timeoutMs = this.options.timeoutMs ?? 30_000;
+		const timeoutMs = this.timeoutMs;
 		return new Promise((resolve, reject) => {
 			const timer = setTimeout(() => {
-				this.take(generation, id)?.reject(
+				// A serial SDK may still be executing this request. Retire its
+				// generation so later work cannot queue behind the same stall.
+				this.dispose(
+					generation,
 					new Error(
 						`${this.options.name} SDK request timed out after ${timeoutMs}ms`,
 					),
@@ -83,6 +100,7 @@ export class JsonlWorker {
 			lines: createInterface({ input: child.stdout }),
 			pending: new Map(),
 			stderr: "",
+			disposed: false,
 		};
 		this.current = generation;
 		generation.lines.on("line", line => {
@@ -133,13 +151,23 @@ export class JsonlWorker {
 	}
 
 	private dispose(generation: Generation, error: Error): void {
+		if (generation.disposed) return;
+		generation.disposed = true;
 		if (this.current === generation) this.current = undefined;
 		generation.lines.close();
 		for (const id of generation.pending.keys())
 			this.take(generation, id)?.reject(error);
 		generation.child.stdin.end();
-		if (generation.child.exitCode === null && !generation.child.killed)
-			generation.child.kill("SIGTERM");
+		const child = generation.child;
+		if (child.pid && child.exitCode === null && child.signalCode === null) {
+			child.kill("SIGTERM");
+			const force = setTimeout(() => {
+				if (child.exitCode === null && child.signalCode === null)
+					child.kill("SIGKILL");
+			}, 2000);
+			force.unref();
+			child.once("close", () => clearTimeout(force));
+		}
 	}
 
 	close(): void {

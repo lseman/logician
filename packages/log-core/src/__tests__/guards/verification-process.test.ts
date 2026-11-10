@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import { getEventListeners } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import {
 	resolveEffectiveAcceptance,
 	verifyAcceptanceCommands,
@@ -27,7 +29,9 @@ test("verification preserves output and permitted ordinary command failures", as
 });
 
 test("pre-aborted verification skips execution", async () => {
-	const root = mkdtempSync("/tmp/logician-verification-preabort-");
+	const root = mkdtempSync(
+		path.join(tmpdir(), "logician-verification-preabort-"),
+	);
 	try {
 		const resolved = resolveEffectiveAcceptance({
 			explicit: {
@@ -54,7 +58,9 @@ for (const ending of ["abort", "timeout"] as const) {
 	test.skipIf(process.platform !== "linux")(
 		`verification ${ending} terminates its process group before returning`,
 		async () => {
-			const root = mkdtempSync("/tmp/logician-verification-tree-");
+			const root = mkdtempSync(
+				path.join(tmpdir(), "logician-verification-tree-"),
+			);
 			const controller = new AbortController();
 			let parent = 0;
 			let forced = false;

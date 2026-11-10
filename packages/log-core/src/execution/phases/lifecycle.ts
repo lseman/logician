@@ -1,7 +1,9 @@
 import { shouldRunAcceptanceFinalization } from "../../guards/acceptance-contract.ts";
+import { runCancellableHook } from "../hooks.ts";
 
 import { emitMessagePair } from "../messages.ts";
 
+import { checkRunAbort } from "./outcomes.ts";
 import { prepareTurnContext } from "./preparation.ts";
 import { drainFollowUps, drainSteering } from "./steering.ts";
 import { checkStopRules, intervene } from "./support.ts";
@@ -49,7 +51,7 @@ export async function endTurn(ctx: TurnContext): Promise<PhaseOutcome> {
 /** Refresh run wiring and prepare canonical context before polling steering. */
 export async function prepareNextTurn(ctx: TurnContext): Promise<PhaseOutcome> {
 	await prepareTurnContext(ctx);
-	return CONTINUE;
+	return checkRunAbort(ctx);
 }
 
 /**
@@ -67,6 +69,8 @@ export async function decideTurnContinuation(
 	// injected mid-turn) just because a tool requested termination.
 	if (ctx.turn.batch?.terminated) {
 		const followUpsOnTerminate = await drainFollowUps(ctx);
+		const abort = await checkRunAbort(ctx);
+		if (abort.kind !== "continue") return abort;
 		if (followUpsOnTerminate.length > 0) {
 			if (
 				!followUpsOnTerminate.some(message =>
@@ -94,16 +98,23 @@ export async function decideTurnContinuation(
 	// on tool turns — checking it unconditionally causes premature exits when
 	// hooks have stale state from a previous no-tool turn.
 	const stop =
-		toolCalls.length === 0
-			? ((await ctx.config.hooks?.shouldStopAfterTurn?.(
-					{
-						messages: ctx.messages,
-						iteration: ctx.iteration,
-						hadToolCalls: false,
-					},
+		toolCalls.length === 0 && ctx.config.hooks?.shouldStopAfterTurn
+			? ((await runCancellableHook(
+					"shouldStopAfterTurn",
 					ctx.config.signal,
+					hookSignal =>
+						ctx.config.hooks?.shouldStopAfterTurn?.(
+							{
+								messages: ctx.messages,
+								iteration: ctx.iteration,
+								hadToolCalls: false,
+							},
+							hookSignal,
+						),
 				)) ?? false)
 			: false;
+	const abort = await checkRunAbort(ctx);
+	if (abort.kind !== "continue") return abort;
 	// Acceptance stop rules take priority
 	let acceptanceStop = false;
 	if (!stop && shouldRunAcceptanceFinalization(ctx.resolved)) {

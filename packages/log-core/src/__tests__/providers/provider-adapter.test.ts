@@ -65,3 +65,20 @@ test("chat-completions adapter forwards the cache retention hint", () => {
 	});
 	expect(without).not.toHaveProperty("prompt_cache_retention");
 });
+
+test("chat endpoints accept host roots and versioned API roots with trailing slashes", () => {
+	const adapter = new OpenAIChatCompletionsAdapter();
+	for (const root of [
+		"http://localhost:8080",
+		"http://localhost:8080/",
+		"http://localhost:8080/v1",
+		"http://localhost:8080/v1///",
+	]) {
+		expect(adapter.endpoint(root)).toBe(
+			"http://localhost:8080/v1/chat/completions",
+		);
+	}
+	expect(adapter.endpoint("http://localhost:8080/proxy/v1/")).toBe(
+		"http://localhost:8080/proxy/v1/chat/completions",
+	);
+});

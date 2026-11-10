@@ -64,16 +64,22 @@ agent turn using the configured provider and actual conversation/tool results.
 For example, `/goal fix the failing parser tests or stop after 5 turns` sets a
 five-turn budget; the default is 50. Use `/goal status`, `/goal pause`,
 `/goal resume`, or `/goal clear` to control it. Interrupting pauses the goal and
-cancels its work. A blocked run or a request for user input pauses it too. Goals
+cancels its work. The explicit `/goal pause` command waits for its queued paused
+checkpoint save before returning; storage failures produce a warning. A blocked
+run or a request for user input pauses it too. Goals
 are saved per conversation under `.logician/goals` and restore paused; returning
 to a saved session never starts unattended work. The last evaluator finding and
 its turn number survive pause/restore separately from status messages. Resuming
 includes that historical checkpoint and asks the agent to revalidate it against
-current state. Attempt counts are saved before admitted turns begin. If a save
+current state. Fresh and restored findings are bounded, quoted evidence; they
+do not change the original objective or grant new permissions. Attempt counts are saved before admitted turns begin. If a save
 fails, active goal work pauses; restore storage access and use `/goal resume`
 to retry. It does not automatically resume when storage becomes writable.
 Completion is a model judgement
-from bounded recent evidence, so review the reported verification results.
+from bounded recent evidence, including explicit tool outcome flags, so review
+the reported verification results. Completion checks have a 15-second default
+wall-clock deadline; expiry pauses the goal. Pause or interruption releases a
+pending completion check, and a late response cannot mark the paused goal achieved.
 
 `/auto status` explains the execution mode and iteration limit. `/auto on` enables
 the harness's built-in continuation and verification policies, subject to their
@@ -92,7 +98,18 @@ workspace, private writable temporary files and home, no network), and `full`
 small inherited environment without provider API credentials, and fail closed
 when Bubblewrap cannot run. They still expose the host filesystem for reading;
 this is not a secret-files isolation boundary. The default command timeout is
-60 seconds, and interruption terminates the child process group.
+60 seconds, and interruption terminates the child process group. The sandbox
+tool's numeric `timeout` field accepts 0.001–2,147,453.647 seconds; the registry
+adds 30 seconds of cancellation grace within the timer limit. Invalid types or
+out-of-range values are rejected before command execution.
+
+The explicit `none` profile executes without checking Bubblewrap. Its result
+metadata omits Bubblewrap availability/path rather than implying a probe ran.
+
+`/sandbox status` refreshes the executable/version probe, so installing or
+replacing Bubblewrap can be detected without restarting Logician. Concurrent
+status requests share a probe already in progress. This reports binary/version
+availability; actual namespace setup is attempted when a sandbox command runs.
 
 The footer's `sbx-tool` indicator applies to `/sandbox` and `xd://sandbox`.
 Ordinary tools such as bash, Python, MCP, and file editing use their own execution
@@ -161,3 +178,69 @@ bun packages/log-tui/src/__tests__/preview-code-surfaces.ts /tmp/logician-code-s
 Open the generated HTML in a browser. This fixture renders the same response,
 file, diff, and streaming surfaces as the TUI; it is not a screenshot of a live
 terminal session.
+
+
+## Persistent evaluation kernels
+
+Python and JavaScript evaluation execute in host subprocesses with persistent
+state in the configured workspace. Interpreter state belongs to the active
+conversation: switching to a different conversation stops its kernels and starts
+fresh state for later evaluations. Returning to an earlier conversation does not
+restore its variables; files written to the workspace remain. Re-selecting the
+same conversation preserves state. They do not inherit the `/sandbox` profile.
+Direct Python commands participate in interruption and shutdown, and an active
+command blocks conversation switching. Eval/workpool tools forward their execution
+signals to the kernel manager. A kernel deadline or in-flight cancellation
+terminates its process group and waits for closure before reporting the result.
+A request cancelled before execution leaves existing state intact. Termination resets
+that language’s state and rejects other pending evaluations on the same kernel;
+a later call starts a fresh kernel. Runtime shutdown also waits for kernel exit.
+
+Managed print/console output is limited to 256 KiB per evaluation; Python
+stdout and stderr share this budget. Python stderr is labeled in the result,
+including on failure. Exceeding
+that capture limit returns an error; small later evaluations remain usable.
+Kernel response frames are limited to 2 MiB. Malformed or oversized protocol
+output stops the kernel and resets its state before reporting failure. These
+limits protect output handling, not arbitrary memory allocation by host code.
+
+Raw kernel stderr retains only its most recent 64 KiB, with an omission marker
+when truncated. It appears as `[kernel stderr]` in subsequent results or kernel
+exit errors, and is not printed chunk-by-chunk to the terminal. OS stdout/stderr
+pipes are independent, so raw diagnostics may belong to earlier or background
+work and may arrive with a later result. Managed Python stderr is attributed to
+its actual evaluation instead.
+
+Workpool accepts 1–32 evaluations and validates the whole batch before starting
+any code. Each item requires `language` (`python` or `js`), non-empty `code`, and
+an optional `timeout_ms` integer from 100 to 2,147,483,647. Unknown fields and
+malformed items are errors, rather than silently skipped or coerced.
+
+Within a workpool call, each language runs its items in input order while the
+Python and JavaScript queues overlap. They share persistent language state. A
+deadline resets that language kernel; later queued items restart it. Results
+retain their original input positions, and any failed item marks the tool result
+as an error. Interruption stops admission of queued items.
+
+Single eval uses the same language/code/timeout validation as workpool, and its
+optional `reset` field must be a boolean. Invalid arguments, kernel errors,
+cancellation, and deadlines produce tool error results; successful evaluations
+retain their normal output. Missing code or string-valued reset/timeout fields
+are rejected before execution.
+
+Compaction notices distinguish token reductions from completed attempts that
+save no tokens. Incomplete records without valid before/after counts do not
+produce a completion notice or reset the context count. The compacted indicator
+is set only when the final count is lower.
+
+The shared kernel manager admits evaluations through one FIFO gate per language.
+Its default limits are four admitted calls and 32 waiting calls per language;
+embedding configuration can set `maxConcurrent` and `maxQueued`. This bounds
+pending requests, not CPU parallelism inside one language process.
+
+Evaluation deadlines cover admission waiting, startup, and execution. Cancelling
+or timing out while queued does not reset active kernel work. A full queue
+returns an explicit error. Manager shutdown closes admission, cancels queued
+requests, drains active work, and stops both language processes; further work
+requires a new manager. In-flight cancellation can still reset shared language
+state and affect other admitted calls on that kernel.

@@ -3,7 +3,7 @@ import type { AgentConfig } from "@logician/log-core";
 import {
 	projectInitializationStatus,
 	projectRuntimeStatus,
-} from "../../application/services/runtime-status.ts";
+} from "../../application/events/runtime-status.ts";
 
 const config = {
 	baseUrl: "http://localhost",

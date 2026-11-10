@@ -69,3 +69,37 @@ test("permission publication failure releases its waiter and listener", async ()
 	expect(gateway.respondToPermission("call", "always")).toBe(false);
 	expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
 });
+
+test("invalid permission replies preserve the pending resolver for a valid answer", async () => {
+	const controller = new AbortController();
+	const gateway = new InteractionGateway({ mode: "ask", emit: () => {} });
+	const pending = gateway.requestPermission(request, controller.signal);
+	for (const decision of [undefined, null, true, "yes", "ALLOW", {}]) {
+		expect(gateway.respondToPermission("call", decision as never)).toBe(false);
+		expect(getEventListeners(controller.signal, "abort")).toHaveLength(1);
+	}
+	expect(gateway.respondToPermission("call", "deny")).toBe(true);
+	expect(await pending).toBe("deny");
+	expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
+});
+
+test("invalid permission modes preserve policy and emit no success notice", () => {
+	const events: RuntimeEvent[] = [];
+	const gateway = new InteractionGateway({
+		mode: "ask",
+		emit: event => events.push(event),
+	});
+	for (const mode of [null, true, "missing", "", "acceptall"]) {
+		expect(() => gateway.setMode(mode as never)).toThrow(
+			"Invalid permission mode",
+		);
+		expect(gateway.mode).toBe("ask");
+		expect(
+			() => new InteractionGateway({ mode: mode as never, emit: () => {} }),
+		).toThrow("Invalid permission mode");
+	}
+	expect(events).toHaveLength(0);
+	gateway.setMode("plan");
+	expect(gateway.mode).toBe("plan");
+	expect(events).toHaveLength(1);
+});

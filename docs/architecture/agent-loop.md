@@ -201,3 +201,13 @@ The loop terminates when:
 - `maxIterations` is reached
 - `maxTokens` is exceeded
 - The user cancels
+
+
+## Session-level compaction events
+
+Core observers receive both start and completion records for session compaction.
+Completed records with token counts also reach the configured application event
+callback, including automatic compaction before the first turn snapshot exists.
+The runtime adapter uses that canonical completion record instead of fabricating
+a second manual-compaction record. Start-only records do not imply completed
+compaction in the application stream.

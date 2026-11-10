@@ -1,8 +1,7 @@
-// ── Selector and file-mention controllers ──────────────────────────────────
+// ── Model, reasoning, theme, and queue selectors ────────────────────────────
 
 import type { ThinkingLevel } from "@logician/log-core";
 import { saveConfigField } from "@logician/log-runtime/configuration";
-import { listProjectFiles } from "@logician/log-runtime/context";
 import {
 	getReasonerIds,
 	getReasonerMeta,
@@ -109,75 +108,6 @@ export function handleReasonerSelectorAction(
 	closeListSelector(ctx, ctx.reasonerSelector);
 	ctx.statusPanel.update({ reasoner: selected.id });
 	ctx.notify(`Reasoning mode: ${selected.name}`, "success");
-	ctx.tui.requestRender();
-}
-
-// ── File mention autocomplete ────────────────────────────────────────
-
-export async function updateFileMentionPopup(
-	ctx: OverlayHandlersCtx,
-	query: string,
-): Promise<void> {
-	const cwd = process.cwd();
-	if (ctx.fileMentionListedCwd !== cwd || !ctx.fileMentionListing) {
-		ctx.fileMentionListedCwd = cwd;
-		ctx.fileMentionListing = listProjectFiles(cwd);
-	}
-	const files = await ctx.fileMentionListing;
-
-	// The user may have kept typing (or dismissed the mention) while the
-	// listing was in flight; only apply this result if still relevant.
-	if (ctx.inputBar.getActiveMentionQuery() !== query) return;
-
-	ctx.fileMentionPopup.setFiles(files);
-	ctx.fileMentionPopup.setQuery(query);
-	if (ctx.fileMentionPopup.hasMatches()) {
-		if (!ctx.fileMentionPopup.isVisibleOverlay()) ctx.fileMentionPopup.show();
-	} else {
-		ctx.fileMentionPopup.hide();
-	}
-	ctx.tui.requestRender();
-}
-
-// ── Skill autocomplete ───────────────────────────────────────────────
-
-export function updateSkillPopup(ctx: OverlayHandlersCtx, query: string): void {
-	const skills = ctx.bridge.getSkills();
-	ctx.skillPopup.setSkills(skills);
-	ctx.skillPopup.setQuery(query);
-	if (ctx.skillPopup.hasMatches()) {
-		if (!ctx.skillPopup.isVisibleOverlay()) ctx.skillPopup.show();
-	} else {
-		ctx.skillPopup.hide();
-	}
-	ctx.tui.requestRender();
-}
-
-// ── Internal URL autocomplete ─────────────────────────────────────────
-
-export async function updateUrlPopup(
-	ctx: OverlayHandlersCtx,
-	token: { scheme: string; token: string },
-): Promise<void> {
-	const query = token.token.slice(token.scheme.length + 3);
-	const candidates = await ctx.bridge.completeInternalUrl(token.scheme, query);
-	// The user may have kept typing (or left the token) while the lookup was
-	// in flight; only apply this result if the token is still active.
-	const current = ctx.inputBar.getActiveUrlQuery(ctx.urlCompletionSchemes);
-	if (!current || current.token !== token.token) return;
-
-	ctx.urlPopup.setItems(
-		(candidates ?? []).map(candidate => ({
-			value: `${token.scheme}://${candidate.value}`,
-			description: candidate.description,
-		})),
-	);
-	ctx.urlPopup.setQuery(token.token);
-	if (ctx.urlPopup.hasMatches()) {
-		if (!ctx.urlPopup.isVisibleOverlay()) ctx.urlPopup.show();
-	} else {
-		ctx.urlPopup.hide();
-	}
 	ctx.tui.requestRender();
 }
 
@@ -293,37 +223,37 @@ export function openThinkingLevelSelector(ctx: OverlayHandlersCtx): void {
 		{
 			id: "off",
 			label: "Off",
-			description: "No reasoning",
+			description: "Do not request reasoning",
 			active: ctx.thinkingLevel === "off",
 		},
 		{
 			id: "minimal",
 			label: "Minimal",
-			description: "Very brief reasoning (~1k tokens)",
+			description: "Request minimal reasoning effort",
 			active: ctx.thinkingLevel === "minimal",
 		},
 		{
 			id: "low",
 			label: "Low",
-			description: "Light reasoning (~2k tokens)",
+			description: "Request low reasoning effort",
 			active: ctx.thinkingLevel === "low",
 		},
 		{
 			id: "medium",
 			label: "Medium",
-			description: "Moderate reasoning (~8k tokens)",
+			description: "Request medium reasoning effort",
 			active: ctx.thinkingLevel === "medium",
 		},
 		{
 			id: "high",
 			label: "High",
-			description: "Deep reasoning (~16k tokens)",
+			description: "Request high reasoning effort",
 			active: ctx.thinkingLevel === "high",
 		},
 		{
 			id: "xhigh",
 			label: "X-High",
-			description: "Extra-high reasoning (~32k tokens)",
+			description: "Request extra-high reasoning effort",
 			active: ctx.thinkingLevel === "xhigh",
 		},
 	];

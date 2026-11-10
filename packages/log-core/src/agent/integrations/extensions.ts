@@ -1,3 +1,4 @@
+import type { ContextCompactor } from "../../execution/config.ts";
 // ── Extension/hook runtime composition for AgentHarness ────────────────────
 // Builds the effective AgentConfig (tools + hooks) for a turn: merges
 // extension tools, builds a fresh HookBus layering builtin safeguards, the
@@ -5,10 +6,7 @@
 // caller-supplied hooks (in that override order). Mirrors queue-ops.ts's
 // Deps pattern — the harness owns the mutable fields and supplies them here.
 
-import type {
-	CompactionSettings,
-	compactToFit,
-} from "@logician/log-compaction/engine";
+import type { CompactionSettings } from "@logician/log-compaction/engine";
 import { resolveModelContextWindow } from "../../configuration/models.ts";
 import type { AgentConfig } from "../../contracts/config.ts";
 import type {
@@ -42,7 +40,7 @@ export interface ExtensionRuntimeDeps {
 	drainHooks: () => AgentHooks;
 	/** The session's current compaction settings (mode, frame options). */
 	getCompactionSettings?: (() => Partial<CompactionSettings>) | undefined;
-	compactContext?: typeof compactToFit | undefined;
+	compactContext?: ContextCompactor | undefined;
 }
 
 function wrapExtensionTool(

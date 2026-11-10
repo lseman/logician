@@ -1,3 +1,5 @@
+import type { TaskStore } from "../../features/tasks/state.ts";
+import { McpToolDiscovery } from "./mcp-tool-discovery.ts";
 /**
  * Owns the session's tool registry and tool-provided prompt context.
  * The bridge consumes this state but remains responsible for assembling the
@@ -31,6 +33,7 @@ import type {
 } from "../../resources/types.ts";
 import {
 	createDefaultTools,
+	type DefaultToolsOptions,
 	filterCoreTools,
 	isDiscoverableTool,
 } from "../../tools/default-tools.ts";
@@ -38,6 +41,7 @@ import { graphician } from "../../tools/graphician.ts";
 import { createReadTool, read } from "../../tools/read-file.ts";
 import { isFffGrepTool } from "../../tools/registry.ts";
 import {
+	assertSandboxProfile,
 	createSandboxTool,
 	type SandboxProfile,
 	sandbox,
@@ -46,7 +50,7 @@ import { createGrepTool, grep } from "../../tools/search.ts";
 import { XdDeviceRegistry } from "../../tools/support/xd-device-registry.ts";
 import { createWriteTool, write } from "../../tools/write-file.ts";
 import { resolveWebSearchConfig } from "../environment.ts";
-import { ResourceCatalog } from "./resource-catalog.ts";
+import { ResourceCatalog } from "../resources/resource-catalog.ts";
 export interface ToolRouterDeps {
 	cwd: string;
 	sessionId: string;
@@ -74,12 +78,14 @@ export interface ToolRouterDeps {
 	autoStartMcp?: boolean;
 	/** Pre-constructed kernel manager for eval/workpool tools. */
 	kernelManager?: KernelManager;
+	completionConfig?: DefaultToolsOptions["completionConfig"];
 	/** Pre-constructed LSP client pool for language server queries. */
 	lspPool?: LspClientPool;
 	/** Whether xd:// device mounting is enabled (default: true). */
 	xdevEnabled?: boolean;
 	/** Whether the `todo` tool is included (default: true). */
 	todoEnabled?: boolean;
+	taskStore?: TaskStore | undefined;
 	/** Memoriam gateway; when enabled, adds the `retain` tool. */
 	memoriam?: MemoriamGateway;
 }
@@ -97,37 +103,6 @@ export interface ToolRouterStatus {
 	enabledPluginRoots: Array<{ name: string; installPath: string }>;
 }
 
-// ── Tool providers ───────────────────────────────────────────────────────
-// A ToolProvider is a source of dynamically-discovered tools (as opposed to
-// the static createDefaultTools() set) that loads asynchronously and
-// contributes tools plus a system-prompt context string. MCP fits this
-// shape exactly (createMcpProvider() below) and is the reference
-// implementation. Skills does not: it carries genuinely different
-// per-source state (enabledPluginRoots, per-diagnostic emits, one
-// read_skill tool synthesized from the *entire* loaded set rather than
-// "the tools this source contributes") that would have to be faked to fit
-// ToolProviderResult, so it has its own ResourceCatalog module
-// rather than being forced through this interface. Add a source here only
-// when it actually matches this shape — a fabricated fit is worse than no
-// seam.
-
-/** Result of a ToolProvider's load(): the tools it contributes plus any
- * system-prompt context and diagnostics. Tools/context accumulate into the
- * router's state; errors are surfaced but never block other providers. */
-interface ToolProviderResult {
-	tools: Tool[];
-	/** Text appended to the system prompt (server status, skill catalog, ...). */
-	context?: string;
-	errors?: string[];
-}
-
-export interface ToolProvider {
-	readonly id: string;
-	/** Run this provider's discovery. Called at most once per ToolRouter
-	 * instance (loaded state is tracked by the caller, not the provider). */
-	load(): Promise<ToolProviderResult>;
-}
-
 export class ToolRouter {
 	private readonly cwd: string;
 	private readonly sessionId: string;
@@ -143,15 +118,10 @@ export class ToolRouter {
 	private readonly devices = new XdDeviceRegistry();
 	private readonly xdevEnabled: boolean;
 	private readonly mcpRegistry = new McpServerRegistry();
-	private readonly mcpProvider: ToolProvider;
-	private mcpLoaded = false;
+	private readonly mcpDiscovery: McpToolDiscovery;
 	private disposed = false;
-	private mcpLoadPromise: Promise<void> | null = null;
-	private mcpServerCount = 0;
-	private mcpErrors: string[] = [];
 	private disabledFffTools: Tool[] = [];
 	private fffgrepEnabled: boolean;
-	private mcpSystemContext = "";
 
 	private readonly catalog: ResourceCatalog;
 
@@ -200,8 +170,10 @@ export class ToolRouter {
 					devices: this.devices,
 					xdevEnabled: this.xdevEnabled,
 					kernelManager: deps.kernelManager,
+					completionConfig: deps.completionConfig,
 					hubManager: this.hubManager,
 					todoEnabled: deps.todoEnabled,
+					taskStore: deps.taskStore,
 					memoriam: deps.memoriam,
 					sessionId: deps.sessionId,
 				});
@@ -238,12 +210,29 @@ export class ToolRouter {
 							: tool,
 		);
 		this.syncDevices();
-		this.mcpProvider = this.createMcpProvider();
+		this.mcpDiscovery = new McpToolDiscovery({
+			cwd: this.cwd,
+			registry: () => this.mcpRegistry,
+			toolNames: () => this.defaultTools.map(tool => tool.name),
+			addTool: tool => this.addTool(tool),
+			contextChanged: () => this.onContextChanged(),
+			emit: event => this.emit(event),
+			isDisposed: () => this.disposed,
+		});
 
 		// Fire-and-forget: start MCP connections as soon as Logician opens,
 		// without blocking the first turn. Opt out (autoStartMcp: false) to keep construction
 		// free of side effects — see ToolRouterDeps.
-		if (deps.autoStartMcp !== false) void this.loadMcpToolsOnce();
+		if (deps.autoStartMcp !== false)
+			void this.loadMcpToolsOnce().catch(error => {
+				if (this.disposed) return;
+				this.emit({
+					type: "notice",
+					label: "MCP",
+					level: "warn",
+					text: `MCP discovery failed: ${error instanceof Error ? error.message : String(error)}`,
+				});
+			});
 	}
 
 	// ── Default tools ────────────────────────────────────────────────────
@@ -338,16 +327,20 @@ export class ToolRouter {
 
 	// ── MCP ──────────────────────────────────────────────────────────────
 
+	hasMcpLoadStarted(): boolean {
+		return this.mcpDiscovery.attempted;
+	}
+
 	isMcpLoaded(): boolean {
-		return this.mcpLoaded;
+		return this.mcpDiscovery.loaded;
 	}
 
 	isMcpLoading(): boolean {
-		return !this.disposed && this.mcpLoadPromise !== null && !this.mcpLoaded;
+		return this.mcpDiscovery.loading;
 	}
 
 	getMcpServerCount(): number {
-		return this.mcpServerCount;
+		return this.mcpDiscovery.serverCount;
 	}
 
 	getMcpToolCount(): number {
@@ -355,73 +348,15 @@ export class ToolRouter {
 	}
 
 	getMcpErrors(): string[] {
-		return this.mcpErrors;
+		return this.mcpDiscovery.errors;
 	}
 
 	getMcpSystemContext(): string {
-		return this.mcpSystemContext;
+		return this.mcpDiscovery.context;
 	}
 
-	/** Wrap McpServerRegistry as a ToolProvider: its load() resolves servers/tools and
-	 * formats connection failures into system-prompt context, so the driver
-	 * in loadMcpToolsOnce() only has to apply a ToolProviderResult. */
-	private createMcpProvider(): ToolProvider {
-		return {
-			id: "mcp",
-			load: async () => {
-				const result = await this.mcpRegistry.load(
-					this.cwd,
-					this.defaultTools.map(tool => tool.name),
-				);
-				if (!this.disposed) this.mcpServerCount = result.servers;
-				// Tool presence alone doesn't tell the model whether a missing
-				// capability was never configured or failed to connect — surface
-				// connection failures in the system prompt so it can explain a gap
-				// instead of silently working around it or guessing.
-				const context = result.errors.length
-					? `<mcp-status>\n${result.errors.length} MCP server(s) failed to load:\n${result.errors.map(e => `- ${e}`).join("\n")}\n` +
-						"Tools from these servers are unavailable this session.\n</mcp-status>"
-					: "";
-				return { tools: result.tools, context, errors: result.errors };
-			},
-		};
-	}
-
-	async loadMcpToolsOnce(): Promise<void> {
-		if (this.disposed || this.mcpLoaded || process.env.LOGICIAN_MCP === "0")
-			return;
-		if (!this.mcpLoadPromise) {
-			this.mcpLoadPromise = (async () => {
-				const result = await this.mcpProvider.load();
-				if (this.disposed) return;
-				this.mcpErrors = result.errors ?? [];
-				this.mcpSystemContext = result.context ?? "";
-				if (result.tools.length || this.mcpSystemContext) {
-					const existing = new Set(this.defaultTools.map(tool => tool.name));
-					const newTools = result.tools.filter(
-						tool => !existing.has(tool.name),
-					);
-					for (const tool of newTools) this.addTool(tool);
-					// Tool registration and prompt context are separate projections.
-					// Publish context once after the complete batch, including errors
-					// returned alongside successfully loaded tools.
-					this.onContextChanged();
-				}
-				this.mcpLoaded = true;
-				// Single source of truth for "MCP finished loading," regardless of
-				// who triggered it (startup prewarm, a slash command, or the first
-				// turn falling back to a lazy load) — the caller doesn't need its
-				// own .then() to surface this, and there's no risk of it firing
-				// twice for one load since mcpLoadPromise is memoized above.
-				this.emit({
-					type: "notice",
-					level: this.mcpErrors.length ? "warn" : "info",
-					label: "MCP",
-					text: `Loaded ${this.mcpServerCount} server(s).`,
-				});
-			})();
-		}
-		await this.mcpLoadPromise;
+	loadMcpToolsOnce(): Promise<void> {
+		return this.mcpDiscovery.load();
 	}
 
 	async getMcpSnapshot(): Promise<McpSnapshotResult> {
@@ -452,7 +387,7 @@ export class ToolRouter {
 	}
 
 	async closeMcp(): Promise<void> {
-		await this.mcpRegistry.close();
+		await this.mcpDiscovery.close();
 	}
 
 	// ── Sandbox mode ─────────────────────────────────────────────────────
@@ -464,8 +399,7 @@ export class ToolRouter {
 	}
 
 	setSandboxMode(mode: SandboxProfile): void {
-		if (!["none", "code", "full"].includes(mode))
-			throw new Error("Invalid sandbox profile");
+		assertSandboxProfile(mode);
 		this.sandboxMode = mode;
 		this.emit({
 			type: "notice",
@@ -523,10 +457,10 @@ export class ToolRouter {
 
 	getStatus(): ToolRouterStatus {
 		return {
-			mcpServerCount: this.mcpServerCount,
+			mcpServerCount: this.mcpDiscovery.serverCount,
 			mcpToolCount: this.getMcpToolCount(),
-			mcpErrors: this.mcpErrors,
-			mcpLoaded: this.mcpLoaded,
+			mcpErrors: this.mcpDiscovery.errors,
+			mcpLoaded: this.mcpDiscovery.loaded,
 			mcpLoading: this.isMcpLoading(),
 			skillsInjected: this.catalog.skillsReady,
 			skillsVisible: !!this.catalog.context,

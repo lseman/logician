@@ -1,4 +1,5 @@
 import type { Message } from "../../contracts/messages.ts";
+import { runCancellableHook } from "../hooks.ts";
 
 import { assistantText } from "../messages.ts";
 
@@ -30,28 +31,40 @@ export function isSteeringInterrupt(signal: AbortSignal | undefined): boolean {
 
 /** Drain queued steering messages (host hook). */
 export async function drainSteering(ctx: TurnContext): Promise<Message[]> {
+	if (!ctx.config.hooks?.getSteeringMessages) return [];
 	return (
-		(await ctx.config.hooks?.getSteeringMessages?.(
-			{
-				messages: ctx.messages,
-				iteration: ctx.iteration,
-			},
+		(await runCancellableHook(
+			"getSteeringMessages",
 			ctx.config.signal,
+			hookSignal =>
+				ctx.config.hooks?.getSteeringMessages?.(
+					{
+						messages: ctx.messages,
+						iteration: ctx.iteration,
+					},
+					hookSignal,
+				),
 		)) ?? []
 	);
 }
 
 /** Drain queued follow-up messages (host hook). */
 export async function drainFollowUps(ctx: TurnContext): Promise<Message[]> {
+	if (!ctx.config.hooks?.getFollowUpMessages) return [];
 	return (
-		(await ctx.config.hooks?.getFollowUpMessages?.(
-			{
-				messages: ctx.messages,
-				iteration: ctx.iteration,
-				assistantText: assistantText(ctx.newMessages.at(-1)),
-				stopReason: ctx.turn.stopReason ?? "stop",
-			},
+		(await runCancellableHook(
+			"getFollowUpMessages",
 			ctx.config.signal,
+			hookSignal =>
+				ctx.config.hooks?.getFollowUpMessages?.(
+					{
+						messages: ctx.messages,
+						iteration: ctx.iteration,
+						assistantText: assistantText(ctx.newMessages.at(-1)),
+						stopReason: ctx.turn.stopReason ?? "stop",
+					},
+					hookSignal,
+				),
 		)) ?? []
 	);
 }

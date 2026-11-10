@@ -116,3 +116,66 @@ void test("batch bash permissions require every command to match allow rules", (
 	assert.equal(pm.evaluate(call("bash", allowed), allowed).decision, "allow");
 	assert.equal(pm.evaluate(call("bash", mixed), mixed).decision, "ask");
 });
+
+void test("interactive always approvals treat wildcard and regex characters literally", () => {
+	for (const command of [
+		"printf '*'",
+		"echo file?.txt",
+		"echo [a](b).+$^|\\",
+		"echo first\nsecond",
+		" echo padded ",
+	]) {
+		const pm = new PermissionPolicy({ mode: "ask" });
+		pm.addSessionAllow("bash", { command });
+		assert.equal(
+			pm.evaluate(call("bash", { command }), { command }).decision,
+			"allow",
+		);
+		for (const different of [
+			command.replace("*", "anything").replace("?", "X"),
+			command.trim(),
+			`${command} extra`,
+			`${command}\n`,
+			`${command}\r\n`,
+		]) {
+			if (different === command) continue;
+			assert.equal(
+				pm.evaluate(call("bash", { command: different }), {
+					command: different,
+				}).decision,
+				"ask",
+				different,
+			);
+		}
+	}
+	const configured = new PermissionPolicy({
+		mode: "ask",
+		rules: { allow: ["bash(echo *)"] },
+	});
+	assert.equal(
+		configured.evaluate(call("bash", { command: "echo any" }), {
+			command: "echo any",
+		}).decision,
+		"allow",
+	);
+});
+
+void test("batch interactive approvals cover literal members and retain deny precedence", () => {
+	const pm = new PermissionPolicy({
+		mode: "ask",
+		rules: { deny: ["bash(rm *)"] },
+	});
+	const args = { commands: [{ command: "echo *" }, { command: "echo ?" }] };
+	pm.addSessionAllow("bash", args);
+	assert.equal(pm.evaluate(call("bash", args), args).decision, "allow");
+	const different = {
+		commands: [{ command: "echo *" }, { command: "echo other" }],
+	};
+	assert.equal(pm.evaluate(call("bash", different), different).decision, "ask");
+	pm.addSessionAllow("bash", { command: "rm file" });
+	assert.equal(
+		pm.evaluate(call("bash", { command: "rm file" }), { command: "rm file" })
+			.decision,
+		"deny",
+	);
+});

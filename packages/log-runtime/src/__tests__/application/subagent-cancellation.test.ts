@@ -6,7 +6,7 @@ import type {
 	Tool,
 } from "@logician/log-core";
 import type { AgentSession } from "@logician/log-core/session";
-import { SubagentCoordinator } from "../../application/support/subagent-coordinator.ts";
+import { SubagentCoordinator } from "../../application/delegation/subagent-coordinator.ts";
 
 function createCoordinator(tool: Tool) {
 	const history: Message[] = [];

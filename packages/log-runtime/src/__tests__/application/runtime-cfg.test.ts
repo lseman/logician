@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { getEventListeners } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import type { RuntimeEvent } from "@logician/log-core/events";
-import { createRuntimeCfgHandler } from "../../application/services/runtime-cfg.ts";
+import { createRuntimeCfgHandler } from "../../application/configuration/runtime-cfg.ts";
 import { InteractionGateway } from "../../features/interactions/interaction-gateway.ts";
 import { parseInternalUrl } from "../../resources/parse.ts";
 

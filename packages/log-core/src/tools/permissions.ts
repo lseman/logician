@@ -26,6 +26,12 @@ import type { Tool, ToolCall } from "../contracts/messages.ts";
 
 export type PermissionMode = "acceptAll" | "acceptEdits" | "ask" | "plan";
 
+function validatePermissionMode(mode: PermissionMode): PermissionMode {
+	if (!["acceptAll", "acceptEdits", "ask", "plan"].includes(mode))
+		throw new Error(`Invalid permission mode: ${String(mode)}`);
+	return mode;
+}
+
 export interface PermissionRules {
 	allow?: string[] | undefined;
 	deny?: string[] | undefined;
@@ -42,6 +48,7 @@ const EDIT_TOOLS = new Set(["edit", "write"]);
 
 interface ParsedRule {
 	tool: string;
+	literalArgument?: string;
 	pattern?: RegExp | undefined;
 	raw: string;
 }
@@ -99,7 +106,9 @@ export class PermissionPolicy {
 	private sessionAllow: ParsedRule[] = [];
 
 	constructor(opts?: { mode?: PermissionMode; rules?: PermissionRules }) {
-		this.mode = opts?.mode ?? "acceptEdits";
+		this.mode = validatePermissionMode(
+			opts?.mode === undefined ? "acceptEdits" : opts.mode,
+		);
 		this.allowRules = (opts?.rules?.allow ?? [])
 			.map(parseRule)
 			.filter((r): r is ParsedRule => r !== null);
@@ -113,19 +122,26 @@ export class PermissionPolicy {
 	}
 
 	setMode(mode: PermissionMode): void {
-		this.mode = mode;
+		this.mode = validatePermissionMode(mode);
 	}
 
-	/** Persist an interactive "always allow" for this exact call shape. */
+	/** Remember an interactive "always allow" for each literal primary argument. */
 	addSessionAllow(
 		toolName: string,
 		args: Record<string, unknown>,
 	): string | undefined {
-		const raw = `${toolName}(${primaryArgString(args)})`;
-		const rule = parseRule(raw);
-		if (!rule) return undefined;
-		this.sessionAllow.push(rule);
-		return raw;
+		if (!/^[A-Za-z0-9_-]+$/.test(toolName)) return undefined;
+		const argumentsToApprove = primaryArgStrings(args);
+		for (const argument of argumentsToApprove) {
+			const raw = `${toolName}(${argument})`;
+			// Interactive answers approve literal arguments, not configured globs.
+			this.sessionAllow.push({
+				tool: toolName,
+				literalArgument: argument,
+				raw,
+			});
+		}
+		return `${toolName}(${primaryArgString(args)})`;
 	}
 
 	/** Replace ephemeral approvals when switching or restoring a session. */
@@ -190,7 +206,9 @@ export class PermissionPolicy {
 		return rules.find(
 			rule =>
 				rule.tool === toolName &&
-				(rule.pattern === undefined || rule.pattern.test(arg)),
+				(rule.literalArgument !== undefined
+					? rule.literalArgument === arg
+					: rule.pattern === undefined || rule.pattern.test(arg)),
 		);
 	}
 }

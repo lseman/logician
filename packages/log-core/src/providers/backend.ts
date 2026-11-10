@@ -1,3 +1,19 @@
+import {
+	BackendError,
+	classifyHttpError,
+	classifyNetworkError,
+} from "./backend-errors.ts";
+import { readProviderErrorBody, readWithIdleTimeout } from "./response-body.ts";
+import { SseDataDecoder } from "./sse-data-decoder.ts";
+import { StreamedToolCalls } from "./streamed-tool-calls.ts";
+
+export {
+	BackendError,
+	type BackendErrorCategory,
+	classifyHttpError,
+	classifyNetworkError,
+} from "./backend-errors.ts";
+
 import { randomUUID } from "node:crypto";
 import { writeBashDebugEvent } from "../tools/bash-debugger.ts";
 
@@ -24,191 +40,17 @@ const DEFAULT_INITIAL_RESPONSE_TIMEOUT_MS = 30_000;
 // models' first-token latency on slow local hardware; a wedged server never
 // resumes, so this bounds the wait.
 const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 300_000;
-/**
- * Resolves with `read`'s result, or rejects with a retryable timeout error if
- * the stream stays silent for `idleMs`. On timeout `onTimeout` runs so the
- * caller can release the reader (frees the underlying response body). The
- * timer is unref'd, so a leaked guard (e.g. a mid-stream callback throwing)
- * can never keep the process alive.
- */
-function readWithIdleTimeout<T>(
-	read: Promise<T>,
-	onTimeout: () => void,
-	idleMs: number,
-): Promise<T> {
-	const pending = Promise.withResolvers<T>();
-	const timer = setTimeout(() => {
-		onTimeout();
-		pending.reject(
-			new BackendError({
-				category: "transient",
-				message: `No stream data from provider for ${Math.round(
-					idleMs / 1000,
-				)}s`,
-			}),
+
+function providerDeadline(
+	value: number | undefined,
+	name: string,
+): number | undefined {
+	if (value === undefined) return undefined;
+	if (!Number.isFinite(value) || value < 0 || value > 2_147_483_647)
+		throw new RangeError(
+			`${name} must be a finite number from 0 to 2147483647 ms`,
 		);
-	}, idleMs);
-	timer.unref?.();
-	read.then(
-		chunk => {
-			clearTimeout(timer);
-			pending.resolve(chunk);
-		},
-		error => {
-			clearTimeout(timer);
-			pending.reject(error);
-		},
-	);
-	return pending.promise;
-}
-
-// ── Typed backend errors ───────────────────────────────────────────────────
-// The backend classifies provider/network failures at the boundary so the loop
-// can branch on a category instead of re-sniffing error message strings. The
-// loop keeps a string-matching fallback for errors thrown outside the backend.
-
-export type BackendErrorCategory =
-	// Prompt exceeds the model's context window. Recover by compacting, not by
-	// retrying the same request.
-	| "context_full"
-	// Provider rate limit (HTTP 429). Retryable with backoff.
-	| "rate_limit"
-	// Transient server / network failure (HTTP 5xx, connection errors).
-	// Retryable with backoff.
-	| "transient"
-	// Client error (HTTP 4xx other than 429): malformed request. Not retryable.
-	| "client"
-	// A tool call already stored in history has arguments the provider can't
-	// parse as JSON. Retrying resends the identical unparseable history and
-	// fails identically every time; compaction doesn't help either since it
-	// never inspects/repairs individual tool_calls. Not retryable.
-	| "poisoned_history"
-	// Anything the backend couldn't classify.
-	| "unknown";
-
-export class BackendError extends Error {
-	readonly category: BackendErrorCategory;
-	readonly status?: number | undefined;
-	/** Whether retrying the same request could succeed (rate_limit / transient). */
-	readonly retryable: boolean;
-	/** Provider-requested retry delay (Retry-After header), when present. */
-	readonly retryAfterMs?: number | undefined;
-
-	constructor(opts: {
-		category: BackendErrorCategory;
-		message: string;
-		status?: number | undefined;
-		retryAfterMs?: number | undefined;
-	}) {
-		super(opts.message);
-		this.name = "BackendError";
-		this.category = opts.category;
-		this.status = opts.status;
-		this.retryAfterMs = opts.retryAfterMs;
-		this.retryable =
-			opts.category === "rate_limit" || opts.category === "transient";
-	}
-}
-
-// Classify an HTTP error response by status + body. Context-full is detected
-// from the body text since providers signal it inconsistently (400 or 413 with
-// a "context"/"too long"/"tokens" message).
-export function classifyHttpError(
-	status: number,
-	body: string,
-	retryAfterHeader?: string | null,
-): BackendError {
-	const lower = body.toLowerCase();
-	// "Failed to parse tool call arguments as JSON" means a previously-stored
-	// assistant message has a tool_call whose arguments are malformed (usually
-	// truncated by the output token limit before it was saved). Resending the
-	// same history always fails the same way — this must not be treated as
-	// transient/retryable.
-	const looksPoisonedHistory = [
-		"failed to parse tool call arguments",
-		"failed to parse tool calls",
-		"invalid tool call arguments",
-	].some(p => lower.includes(p));
-	if (looksPoisonedHistory) {
-		return new BackendError({
-			category: "poisoned_history",
-			message: `LLM request failed: ${status} ${body}`,
-			status,
-		});
-	}
-	// "Assistant message must contain either 'content' or 'tool_calls'" is
-	// NOT a context-full error — it means a previously-stored assistant message
-	// is malformed (empty content, no tool_calls).  Compaction won't fix it;
-	// the same bad message would be resent.  Classify as client so the loop
-	// can recover by compacting (which drops the bad message) or aborting.
-	const looksContextFull = [
-		"context",
-		"too long",
-		"too many tokens",
-		"maximum context",
-		"reduce the length",
-		"n_ctx",
-	].some(p => lower.includes(p));
-	const message = `LLM request failed: ${status} ${body}`;
-
-	if (looksContextFull) {
-		return new BackendError({ category: "context_full", message, status });
-	}
-	if (status === 429) {
-		return new BackendError({
-			category: "rate_limit",
-			message,
-			status,
-			retryAfterMs: parseRetryAfter(retryAfterHeader),
-		});
-	}
-	if (status >= 500) {
-		return new BackendError({ category: "transient", message, status });
-	}
-	if (status >= 400) {
-		return new BackendError({ category: "client", message, status });
-	}
-	return new BackendError({ category: "unknown", message, status });
-}
-
-// Parse a Retry-After header: either delay-seconds or an HTTP date. Returns
-// milliseconds, clamped to [0, 5 min]; undefined when absent/unparseable.
-function parseRetryAfter(header?: string | null): number | undefined {
-	if (!header) return undefined;
-	const trimmed = header.trim();
-	const seconds = Number(trimmed);
-	let ms: number;
-	if (Number.isFinite(seconds)) {
-		ms = seconds * 1000;
-	} else {
-		const date = Date.parse(trimmed);
-		if (Number.isNaN(date)) return undefined;
-		ms = date - Date.now();
-	}
-	return Math.min(Math.max(ms, 0), 5 * 60_000);
-}
-
-// Classify a thrown network/fetch error (no HTTP response). Connection-level
-// failures are transient; an abort is rethrown unchanged by the caller.
-export function classifyNetworkError(error: Error): BackendError {
-	const msg = `${error.name || ""} ${error.message || ""}`.toLowerCase();
-	const transient = [
-		"econnrefused",
-		"econnreset",
-		"etimedout",
-		"eai-again",
-		"socket hang up",
-		"connection refused",
-		"connection reset",
-		"connection timeout",
-		"timed out",
-		"network error",
-		"fetch failed",
-	].some(p => msg.includes(p));
-	return new BackendError({
-		category: transient ? "transient" : "unknown",
-		message: error.message,
-	});
+	return Math.ceil(value);
 }
 
 export interface LLMResponse {
@@ -248,18 +90,6 @@ function tokenCount(value: unknown): number | undefined {
 }
 
 /** Get the in-progress accumulator for a streamed tool call, creating it on first sight. */
-function ensureToolCallAccumulator(
-	toolCalls: ToolCall[],
-	index: number,
-): ToolCall {
-	let acc = toolCalls[index];
-	if (!acc) {
-		acc = { id: "", name: "", arguments: "" };
-		toolCalls[index] = acc;
-	}
-	return acc;
-}
-
 /** Normalize OpenAI-compatible (including llama.cpp) usage telemetry. */
 export function parseProviderUsage(raw: unknown): LLMResponse["usage"] {
 	if (!raw || typeof raw !== "object") {
@@ -441,8 +271,14 @@ export class OpenAIBackend implements LLMBackend {
 		this.thinkingFormat = options.thinkingFormat;
 		this.providerAdapter =
 			options.providerAdapter ?? new OpenAIChatCompletionsAdapter();
-		this.initialResponseTimeoutMs = options.initialResponseTimeoutMs;
-		this.streamIdleTimeoutMs = options.streamIdleTimeoutMs;
+		this.initialResponseTimeoutMs = providerDeadline(
+			options.initialResponseTimeoutMs,
+			"initialResponseTimeoutMs",
+		);
+		this.streamIdleTimeoutMs = providerDeadline(
+			options.streamIdleTimeoutMs,
+			"streamIdleTimeoutMs",
+		);
 	}
 
 	/** Clone this backend bound to a different model (LLMBackend.withModel). */
@@ -547,11 +383,31 @@ export class OpenAIBackend implements LLMBackend {
 		// Without an explicit per-request deadline, guard the response phase:
 		// a wedged server (llama.cpp OOM, vLLM deadlock) must not hang the
 		// turn until a manual abort.
-		let initialGuard: { signal: AbortSignal; ms: number } | undefined;
+		let initialGuard:
+			| { signal: AbortSignal; ms: number; close: () => void }
+			| undefined;
 		if (timeoutSignal === undefined) {
 			const ms =
 				this.initialResponseTimeoutMs ?? DEFAULT_INITIAL_RESPONSE_TIMEOUT_MS;
-			if (ms > 0) initialGuard = { signal: AbortSignal.timeout(ms), ms };
+			if (ms > 0) {
+				const deadline = new AbortController();
+				const timer = setTimeout(
+					() =>
+						deadline.abort(
+							new DOMException(
+								"Provider response deadline exceeded",
+								"TimeoutError",
+							),
+						),
+					ms,
+				);
+				timer.unref?.();
+				initialGuard = {
+					signal: deadline.signal,
+					ms,
+					close: () => clearTimeout(timer),
+				};
+			}
 		}
 		const requestSignals = [signal, timeoutSignal, initialGuard?.signal].filter(
 			(candidate): candidate is AbortSignal => candidate !== undefined,
@@ -585,10 +441,17 @@ export class OpenAIBackend implements LLMBackend {
 			// Aborts propagate unchanged so the loop's signal check handles them.
 			if (error.name === "AbortError") throw error;
 			throw classifyNetworkError(error);
+		} finally {
+			// Headers arrived (or fetch failed): only body/caller deadlines remain.
+			initialGuard?.close();
 		}
 
 		if (!response.ok) {
-			const errorText = await response.text();
+			const errorText = await readProviderErrorBody(
+				response,
+				this.streamIdleTimeoutMs ?? DEFAULT_STREAM_IDLE_TIMEOUT_MS,
+				requestSignal,
+			);
 			throw classifyHttpError(
 				response.status,
 				errorText,
@@ -604,13 +467,12 @@ export class OpenAIBackend implements LLMBackend {
 		}
 
 		const reader = response.body.getReader();
-		const decoder = new TextDecoder();
+		const decoder = new SseDataDecoder();
 		const streamIdleMs =
 			this.streamIdleTimeoutMs ?? DEFAULT_STREAM_IDLE_TIMEOUT_MS;
-		let buffer = "";
 		let fullContent = "";
 		let fullReasoning = "";
-		let toolCalls: ToolCall[] = [];
+		const streamedToolCalls = new StreamedToolCalls();
 		let stopReason: LLMResponse["stopReason"] = "stop";
 		let refusal: string | undefined;
 		let finishReason: string | undefined;
@@ -619,35 +481,37 @@ export class OpenAIBackend implements LLMBackend {
 		// Tool-call indices whose early start event has already been emitted, so
 		// onToolCallStart fires exactly once per streamed call.
 		const startedToolIndexes = new Set<number>();
-		while (true) {
-			const readPromise = reader.read();
-			const result =
-				streamIdleMs > 0
-					? await readWithIdleTimeout(
-							readPromise,
-							() => void reader.cancel("stream idle timeout").catch(() => {}),
-							streamIdleMs,
-						)
-					: await readPromise;
-			const { value, done } = result;
-			if (done) break;
+		try {
+			stream: while (true) {
+				const readPromise = reader.read();
+				const result =
+					streamIdleMs > 0
+						? await readWithIdleTimeout(
+								readPromise,
+								() => void reader.cancel("stream idle timeout").catch(() => {}),
+								streamIdleMs,
+							)
+						: await readPromise;
+				const { value, done } = result;
+				if (done) break;
 
-			buffer += decoder.decode(value, { stream: true });
+				for (const payload of decoder.push(value)) {
+					const data = payload.trim();
+					writeBashDebugEvent("provider.sse", {
+						requestId: debugRequestId,
+						data,
+					});
+					if (data === "[DONE]") break stream;
+					if (!data) continue;
 
-			const lines = buffer.split("\n");
-			buffer = lines.pop() || "";
-
-			for (const line of lines) {
-				if (!line.startsWith("data: ")) continue;
-				const data = line.slice(6).trim();
-				writeBashDebugEvent("provider.sse", {
-					requestId: debugRequestId,
-					data,
-				});
-				if (!data || data === "[DONE]") continue;
-
-				try {
-					const chunk = JSON.parse(data);
+					let chunk: ReturnType<typeof JSON.parse>;
+					try {
+						chunk = JSON.parse(data);
+					} catch {
+						continue;
+					}
+					if (!chunk || typeof chunk !== "object" || Array.isArray(chunk))
+						continue;
 					// finish_reason and usage can arrive on chunks that carry no delta
 					// (notably the trailing usage-only chunk), so read them first.
 					const chunkFinish = chunk.choices?.[0]?.finish_reason;
@@ -697,7 +561,7 @@ export class OpenAIBackend implements LLMBackend {
 						changed = true;
 						for (const tc of delta.tool_calls) {
 							// Accumulate tool call across chunks.
-							const acc = ensureToolCallAccumulator(toolCalls, tc.index);
+							const acc = streamedToolCalls.get(tc?.index);
 							if (tc.id) {
 								const previousId = acc.id;
 								if (!previousId && startedToolIndexes.has(tc.index)) {
@@ -735,19 +599,14 @@ export class OpenAIBackend implements LLMBackend {
 						onSnapshot({
 							content: fullContent,
 							reasoning: fullReasoning,
-							toolCalls: toolCalls
-								.filter(tc => tc?.name)
-								.map((tc, index) => ({
-									id: tc.id || `tool_${index}`,
-									name: tc.name,
-									arguments: tc.arguments || "",
-								})),
+							toolCalls: streamedToolCalls.snapshot(),
 						});
 					}
-				} catch (_e: unknown) {
-					// Skip parse errors (partial JSON is normal in streaming)
 				}
 			}
+		} finally {
+			await reader.cancel().catch(() => {});
+			reader.releaseLock();
 		}
 
 		// Emit text_end after streaming completes (before tool_call_end which
@@ -756,19 +615,13 @@ export class OpenAIBackend implements LLMBackend {
 			onTextEnd?.();
 		}
 
+		const toolCalls = streamedToolCalls.snapshot("{}");
 		writeBashDebugEvent("provider.assembled", {
 			requestId: debugRequestId,
-			toolCalls,
+			toolCalls: streamedToolCalls.rawSnapshot(),
 			content: fullContent,
 			finishReason,
 		});
-		toolCalls = toolCalls
-			.filter(tc => tc?.name)
-			.map((tc, index) => ({
-				id: tc.id || `tool_${index}`,
-				name: tc.name,
-				arguments: tc.arguments || "{}",
-			}));
 
 		// Map the provider finish_reason to our stop reason. "length" means the
 		// completion was truncated by max_tokens — the loop surfaces this rather

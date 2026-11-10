@@ -55,34 +55,45 @@ export async function evaluatePermission(
 		});
 		return `${PERMISSION_DENIED_PREFIX}: "${call.name}" requires approval, but no interactive handler is available.`;
 	}
-	await emit({
-		type: "tool_permission_request",
-		toolCallId: call.id,
-		toolName: call.name,
-		args: JSON.stringify(args),
-	});
 	const scope = new CancellationScope({
 		operation: "permission approval",
 		parent: signal,
 	});
 	let answer: "allow" | "deny" | "always";
 	try {
-		answer = await scope.run(approvalSignal =>
-			onPermissionRequest(
+		answer = await scope.run(async approvalSignal => {
+			await emit({
+				type: "tool_permission_request",
+				toolCallId: call.id,
+				toolName: call.name,
+				args: JSON.stringify(args),
+			});
+			approvalSignal.throwIfAborted();
+			return onPermissionRequest(
 				{
 					toolName: call.name,
 					toolCallId: call.id,
 					args,
 				},
 				approvalSignal,
-			),
-		);
+			);
+		});
 	} catch (error) {
 		// Preparation records cancellation without counting it as a policy denial.
 		if (signal?.aborted) return undefined;
 		throw error;
 	}
 	if (signal?.aborted) return undefined;
+	if (answer !== "allow" && answer !== "always" && answer !== "deny") {
+		await emit({
+			type: "tool_permission_decision",
+			toolCallId: call.id,
+			toolName: call.name,
+			decision: "deny",
+			source: "fail_closed",
+		});
+		return `${PERMISSION_DENIED_PREFIX}: approval handler returned an invalid decision.`;
+	}
 	if (answer === "deny") {
 		await emit({
 			type: "tool_permission_decision",

@@ -86,6 +86,22 @@ process-target fields; execution also rejects process operations and named
 process targets. It can still send messages, wait for peers, list jobs, and read
 its inbox.
 
+## Definition validation
+
+Custom Markdown agent definitions require a non-empty description. `name` falls
+back to the filename when omitted; supplied names and model overrides must be
+non-empty strings. `tools` accepts an array of non-empty tool names or a
+comma-separated string. An omitted or explicitly empty array keeps the existing
+all-parent-tools behavior; malformed allowlists are rejected rather than treated
+as omitted.
+
+`max-turns`, `max-tool-calls`, and each `tool-limits` value must be positive safe
+integers. `tool-limits` must be an object keyed by non-empty tool names.
+`max-execution-seconds` accepts finite durations of at least one millisecond,
+rounds to milliseconds, and must fit the platform timer range (2,147,483,647 ms).
+Invalid files are skipped before replacing an earlier definition, including a
+built-in definition. Later valid definitions retain their existing precedence.
+
 ## Inter-subagent coordination
 
 When `spawn_agents` runs multiple children concurrently, they share a message bus for peer communication. The unified `hub` tool exposes these operations:

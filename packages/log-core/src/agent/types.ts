@@ -30,6 +30,7 @@ export interface HarnessModule {
 }
 
 interface HarnessPluginHookContext {
+	signal?: AbortSignal | undefined;
 	compactionReason?: "auto" | "manual" | undefined;
 	compactionSummary?: string | undefined;
 	enabled: boolean;

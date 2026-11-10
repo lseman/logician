@@ -8,7 +8,9 @@ export interface BwrapAvailability {
 	available: boolean;
 	path: string | null;
 }
-let cached: { key: string; result: Promise<BwrapAvailability> } | undefined;
+let cached:
+	| { key: string; settled: boolean; result: Promise<BwrapAvailability> }
+	| undefined;
 
 async function probe(searchPath: string): Promise<BwrapAvailability> {
 	if (process.platform !== "linux") return { available: false, path: null };
@@ -57,11 +59,23 @@ async function probe(searchPath: string): Promise<BwrapAvailability> {
 export function detectBwrap(
 	searchPath = process.env.PATH ?? "",
 	signal?: AbortSignal,
+	refresh = false,
 ): Promise<BwrapAvailability> {
 	signal?.throwIfAborted();
 	const key = `${process.platform}\0${process.cwd()}\0${searchPath}`;
-	if (cached?.key !== key) cached = { key, result: probe(searchPath) };
-	const result = cached.result;
+	if (cached?.key !== key || (refresh && cached.settled)) {
+		const entry = { key, settled: false, result: probe(searchPath) };
+		cached = entry;
+		void entry.result.then(
+			() => {
+				entry.settled = true;
+			},
+			() => {
+				entry.settled = true;
+			},
+		);
+	}
+	const result = cached.result.then(value => ({ ...value }));
 	if (!signal) return result;
 	return new Promise((resolve, reject) => {
 		const abort = () => reject(signal.reason);

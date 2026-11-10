@@ -19,6 +19,8 @@ export interface Message {
 	role: MessageRole;
 	content: string | null;
 	tool_call_id?: string | undefined;
+	/** Internal tool outcome metadata; provider serialization omits this field. */
+	isError?: boolean | undefined;
 	tool_calls?: ToolCall[] | undefined;
 	details?: Record<string, unknown> | undefined;
 	name?: string | undefined;
@@ -191,7 +193,10 @@ export interface Tool {
 	resolveCall?: (
 		args: Record<string, unknown>,
 	) => { name: string; arguments: Record<string, unknown> } | undefined;
-	executionMode?: ToolExecutionMode;
+	/** Resolve from prepared, hook-revised arguments; invalid resolvers serialize safely. */
+	executionMode?:
+		| ToolExecutionMode
+		| ((args: Record<string, unknown>) => ToolExecutionMode);
 	/** Opt-in result caching. Only pure, side-effect-free tools should set this. */
 	cacheable?: boolean;
 	/** Execution timeout in ms. Overrides the registry default; 0 disables. */

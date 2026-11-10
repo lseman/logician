@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { AgentConfig } from "@logician/log-core";
 import { OpenAIBackend } from "@logician/log-core";
-import { ConversationSession } from "../../../application/services/conversation-session.ts";
+import { ConversationSession } from "../../../application/conversation/conversation-session.ts";
 import { ExtensionRegistry } from "../../../features/extensions/extensions.ts";
 
 function createConversationSession() {

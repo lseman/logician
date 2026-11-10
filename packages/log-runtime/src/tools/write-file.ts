@@ -21,10 +21,7 @@ import {
 	isStaleSinceRead,
 	refreshAfterWrite,
 } from "../utilities/read-tracker.ts";
-import {
-	detectArchiveSelector,
-	detectSqliteSelector,
-} from "../utilities/selector-path.ts";
+
 import { highlightAuto } from "../utilities/syntax-highlighter.ts";
 import {
 	DEFAULT_MAX_BYTES,
@@ -33,17 +30,11 @@ import {
 	truncateHead,
 } from "../utilities/truncate.ts";
 import { createMutationSession } from "./mutation/session.js";
-import {
-	archiveFamilyFromPath,
-	writeArchiveMember,
-} from "./support/archive-resource.ts";
+
 import { createEditStore } from "./support/edit-store.js";
 import { withFileMutationQueue } from "./support/mutation-queue.ts";
-import {
-	deleteSqliteRow,
-	insertSqliteRow,
-	updateSqliteRow,
-} from "./support/sqlite-resource.ts";
+import { tryWriteStructuredResource } from "./support/structured-write.ts";
+
 import type { XdDeviceRegistry } from "./support/xd-device-registry.ts";
 
 function buildWriteTool(router?: InternalUrlRouter): Tool {
@@ -115,115 +106,39 @@ function buildWriteTool(router?: InternalUrlRouter): Tool {
 
 			if (scheme) {
 				if (!router?.canResolve(filePath)) {
-					return `Error: write does not support ${scheme}:// links. Use ./ before the path if a literal file is intended.`;
+					return {
+						content: `Error: write does not support ${scheme}:// links. Use ./ before the path if a literal file is intended.`,
+						isError: true,
+					};
 				}
 				if (append) {
-					return `Error: append is not supported for ${scheme}:// links.`;
+					return {
+						content: `Error: append is not supported for ${scheme}:// links.`,
+						isError: true,
+					};
 				}
 				try {
 					const result = await router.write(filePath, content, ctx);
 					if (typeof result === "string") return result;
-					return `Wrote ${filePath} (${Buffer.byteLength(content, "utf-8")} bytes)`;
+					return {
+						content: `Wrote ${filePath} (${Buffer.byteLength(content, "utf-8")} bytes)`,
+						isError: false,
+					};
 				} catch (error) {
-					return `Error: ${error instanceof Error ? error.message : String(error)}`;
+					return {
+						content: `Error: ${error instanceof Error ? error.message : String(error)}`,
+						isError: true,
+					};
 				}
 			}
 
-			if (!scheme) {
-				const cwd = ctx.cwd ?? process.cwd();
-
-				const archiveMatch = detectArchiveSelector(filePath, cwd, {
-					requireExisting: false,
-				});
-				if (archiveMatch?.selector) {
-					if (append)
-						return "Error: append is not supported for archive members.";
-					return withFileMutationQueue(archiveMatch.absolutePath, async () => {
-						const containerExists = fs.existsSync(archiveMatch.absolutePath);
-						if (containerExists) {
-							if (!hasBeenRead(archiveMatch.absolutePath)) {
-								return (
-									`${archiveMatch.absolutePath} already exists but has not been read. ` +
-									"Read it with read before overwriting."
-								);
-							}
-							if (isStaleSinceRead(archiveMatch.absolutePath)) {
-								return (
-									`${archiveMatch.absolutePath} has been modified since it was last read. ` +
-									"Read it again before overwriting."
-								);
-							}
-						}
-						ensureInsideCwd(
-							ctx.cwd,
-							archiveMatch.absolutePath,
-							ctx.allowedPaths,
-							ctx.allowAllPaths,
-						);
-						const family = archiveFamilyFromPath(archiveMatch.absolutePath);
-						if (!family)
-							return `Error: unsupported archive format for ${archiveMatch.absolutePath}.`;
-						try {
-							const { created } = await writeArchiveMember(
-								archiveMatch.absolutePath,
-								family,
-								archiveMatch.selector,
-								content,
-							);
-							refreshAfterWrite(archiveMatch.absolutePath);
-							return `${created ? "Created" : "Updated"} ${filePath} (${Buffer.byteLength(content, "utf-8")} bytes)`;
-						} catch (error) {
-							return `Error: ${error instanceof Error ? error.message : String(error)}`;
-						}
-					});
-				}
-
-				const sqliteMatch = detectSqliteSelector(filePath, cwd, {
-					requireExisting: false,
-				});
-				if (sqliteMatch?.selector) {
-					if (append) return "Error: append is not supported for SQLite rows.";
-					return withFileMutationQueue(sqliteMatch.absolutePath, async () => {
-						ensureInsideCwd(
-							ctx.cwd,
-							sqliteMatch.absolutePath,
-							ctx.allowedPaths,
-							ctx.allowAllPaths,
-						);
-						const [table, rowid] = sqliteMatch.selector.split(":");
-						if (!table)
-							return "Error: SQLite writes require a table name, e.g. db.sqlite:table.";
-						const trimmed = content.trim();
-						try {
-							let resultText: string;
-							if (rowid === undefined) {
-								resultText = insertSqliteRow(
-									sqliteMatch.absolutePath,
-									table,
-									content,
-								);
-							} else if (trimmed.length === 0) {
-								resultText = deleteSqliteRow(
-									sqliteMatch.absolutePath,
-									table,
-									rowid,
-								);
-							} else {
-								resultText = updateSqliteRow(
-									sqliteMatch.absolutePath,
-									table,
-									rowid,
-									content,
-								);
-							}
-							refreshAfterWrite(sqliteMatch.absolutePath);
-							return resultText;
-						} catch (error) {
-							return `Error: ${error instanceof Error ? error.message : String(error)}`;
-						}
-					});
-				}
-			}
+			const structured = tryWriteStructuredResource(
+				filePath,
+				content,
+				append,
+				ctx,
+			);
+			if (structured !== undefined) return structured;
 
 			const resolved = resolvePath(ctx.cwd, filePath);
 			ensureInsideCwd(ctx.cwd, resolved, ctx.allowedPaths, ctx.allowAllPaths);
@@ -232,24 +147,29 @@ function buildWriteTool(router?: InternalUrlRouter): Tool {
 			const mutation = createMutationSession(store, ctx.cwd || process.cwd(), {
 				allowedPaths: ctx.allowedPaths,
 				allowAllPaths: ctx.allowAllPaths,
+				signal: ctx.signal,
 			});
 
-			return withFileMutationQueue(resolved, async () => {
+			return withFileMutationQueue(resolved, ctx.signal, async () => {
 				const fileExists = fs.existsSync(resolved);
 
 				if (fileExists && !append) {
 					// Overwrite mode: must have been read first.
 					if (!hasBeenRead(resolved)) {
-						return (
-							`${resolved} already exists but has not been read. ` +
-							"Read it with read before overwriting, or use edit for targeted changes."
-						);
+						return {
+							content:
+								`${resolved} already exists but has not been read. ` +
+								"Read it with read before overwriting, or use edit for targeted changes.",
+							isError: true,
+						};
 					}
 					if (isStaleSinceRead(resolved)) {
-						return (
-							`${resolved} has been modified since it was last read. ` +
-							"Read it again before overwriting."
-						);
+						return {
+							content:
+								`${resolved} has been modified since it was last read. ` +
+								"Read it again before overwriting.",
+							isError: true,
+						};
 					}
 				}
 
@@ -258,16 +178,20 @@ function buildWriteTool(router?: InternalUrlRouter): Tool {
 				// stale-after-write protection, no content comparison needed.
 				if (fileExists && append) {
 					if (!hasBeenRead(resolved)) {
-						return (
-							`${resolved} already exists but has not been read. ` +
-							"Read it with read before appending, or use write for a complete overwrite."
-						);
+						return {
+							content:
+								`${resolved} already exists but has not been read. ` +
+								"Read it with read before appending, or use write for a complete overwrite.",
+							isError: true,
+						};
 					}
 					if (isStaleSinceRead(resolved)) {
-						return (
-							`${resolved} has been modified since it was last read. ` +
-							"Read it again before appending."
-						);
+						return {
+							content:
+								`${resolved} has been modified since it was last read. ` +
+								"Read it again before appending.",
+							isError: true,
+						};
 					}
 				}
 
@@ -281,6 +205,7 @@ function buildWriteTool(router?: InternalUrlRouter): Tool {
 					const fileStat = fs.statSync(resolved);
 					await appendToFile(resolved, content, {
 						expectedSizeBefore: fileStat.size,
+						signal: ctx.signal,
 					});
 					refreshAfterWrite(resolved);
 					result =
@@ -288,7 +213,7 @@ function buildWriteTool(router?: InternalUrlRouter): Tool {
 						"Call write with the next chunk, or stop if this was the last one.";
 				} else if (append && !fileExists) {
 					// Append mode with new file: just create and write.
-					await appendToFile(resolved, content);
+					await appendToFile(resolved, content, { signal: ctx.signal });
 					refreshAfterWrite(resolved);
 					result =
 						`Created ${resolved} (${chunkBytes} bytes) with append mode. ` +
@@ -305,18 +230,26 @@ function buildWriteTool(router?: InternalUrlRouter): Tool {
 							.update(beforeContent, "utf-8")
 							.digest("hex"),
 						after: content,
+						newFile: !fileExists,
 					};
 					const result2 = await mutation.apply(proposal);
 					refreshAfterWrite(resolved);
 
-					if (result2.error) return `Error: ${result2.error}`;
+					if (result2.error)
+						return { content: `Error: ${result2.error}`, isError: true };
 					if (!result2.applied)
-						return "No changes made: the file content is unchanged.";
+						return {
+							content: "No changes made: the file content is unchanged.",
+							isError: false,
+						};
 
 					const lineCount = content === "" ? 0 : content.split("\n").length;
 					const byteLen = Buffer.byteLength(content, "utf-8");
 					if (!fileExists) {
-						return `Created ${resolved} (${lineCount} lines, ${byteLen} bytes)`;
+						return {
+							content: `Created ${resolved} (${lineCount} lines, ${byteLen} bytes)`,
+							isError: false,
+						};
 					}
 
 					const highlighted = highlightAuto(content);
@@ -327,20 +260,24 @@ function buildWriteTool(router?: InternalUrlRouter): Tool {
 							highlighted.value.split("\n")[0] ?? "",
 							"utf-8",
 						);
-						return (
-							`[First line is ${formatSize(firstLineBytes)}, exceeds ${formatSize(DEFAULT_MAX_BYTES)} limit. ` +
-							`Use bash: head -c ${DEFAULT_MAX_BYTES} ${filePath}]`
-						);
+						return {
+							content:
+								`[First line is ${formatSize(firstLineBytes)}, exceeds ${formatSize(DEFAULT_MAX_BYTES)} limit. ` +
+								`Use bash: head -c ${DEFAULT_MAX_BYTES} ${filePath}]`,
+							isError: false,
+						};
 					}
 					if (t.truncated) {
 						const endDisplay = t.outputLines;
 						const nextOffset = endDisplay + 1;
-						return (
-							`${t.content}\n\n` +
-							`[Wrote ${resolved} (${lineCount} lines, ${formatSize(byteLen)}). ` +
-							`Showing lines 1-${endDisplay}. ` +
-							`Use offset=${nextOffset} to continue.]`
-						);
+						return {
+							content:
+								`${t.content}\n\n` +
+								`[Wrote ${resolved} (${lineCount} lines, ${formatSize(byteLen)}). ` +
+								`Showing lines 1-${endDisplay}. ` +
+								`Use offset=${nextOffset} to continue.]`,
+							isError: false,
+						};
 					}
 
 					const gutterWidth = String(lineCount).length + 1;
@@ -351,10 +288,10 @@ function buildWriteTool(router?: InternalUrlRouter): Tool {
 						const num = String(i + 1).padStart(gutterWidth, " ");
 						out.push(`${num}|${hlLines[i]}`);
 					}
-					return out.join("\n");
+					return { content: out.join("\n"), isError: false };
 				}
 
-				return result;
+				return { content: result, isError: false };
 			});
 		},
 	};

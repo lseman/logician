@@ -2,7 +2,12 @@
 // Persistent code execution in Python or JS kernels.
 // State survives across calls: imports, variables, and computed data persist.
 
-import type { Tool, ToolContext } from "@logician/log-core";
+import type { Tool, ToolContext, ToolResult } from "@logician/log-core";
+import {
+	EVAL_TIMEOUT_MAX_MS,
+	EVAL_TIMEOUT_MIN_MS,
+	parseEvaluationRequest,
+} from "./eval-request.ts";
 import type { KernelManager, KernelManagerConfig } from "./kernel-manager.ts";
 
 export interface EvalToolDeps {
@@ -12,6 +17,7 @@ export interface EvalToolDeps {
 
 const evalSchema = {
 	type: "object",
+	additionalProperties: false,
 	properties: {
 		language: {
 			type: "string",
@@ -25,7 +31,8 @@ const evalSchema = {
 		},
 		timeout_ms: {
 			type: "integer",
-			minimum: 100,
+			minimum: EVAL_TIMEOUT_MIN_MS,
+			maximum: EVAL_TIMEOUT_MAX_MS,
 			description: "Timeout in milliseconds (default: 30000).",
 		},
 		reset: {
@@ -70,25 +77,21 @@ export function createEvalTool(deps: EvalToolDeps): Tool {
 		parameters: evalSchema,
 		execute: async (
 			args: Record<string, unknown>,
-			_ctx: ToolContext,
-		): Promise<string> => {
-			const language = args.language as "python" | "js";
-			const code = String(args.code);
-			const timeout = Number(args.timeout_ms) || timeoutMs;
-			const reset = Boolean(args.reset);
-
-			if (!code.trim()) {
-				return "Error: code is required and must be non-empty.";
-			}
-
-			if (language !== "python" && language !== "js") {
-				return `Error: language must be "python" or "js", got "${language}".`;
-			}
+			ctx: ToolContext,
+		): Promise<string | ToolResult> => {
+			const request = parseEvaluationRequest(args, {
+				defaultTimeoutMs: timeoutMs,
+				allowReset: true,
+			});
+			if (!request.ok)
+				return { content: `Error: ${request.error}`, isError: true };
+			const { language, code, timeoutMs: timeout, reset } = request.value;
 
 			const result = await deps.kernel.eval({
 				language,
 				code,
 				timeoutMs: timeout,
+				signal: ctx.signal,
 				reset,
 			});
 
@@ -96,11 +99,17 @@ export function createEvalTool(deps: EvalToolDeps): Tool {
 			const error = result.error;
 
 			if (result.status === "timeout") {
-				return `[timeout after ${timeout}ms]\n${error ?? "Execution timed out"}`;
+				return {
+					content: `[timeout]\n${error ?? `Execution timed out after ${timeout}ms`}`,
+					isError: true,
+				};
 			}
 
 			if (result.status === "error") {
-				return `[error]\n${error ?? "Unknown error"}`;
+				return {
+					content: `[error]\n${error ?? "Unknown error"}`,
+					isError: true,
+				};
 			}
 
 			if (output) {

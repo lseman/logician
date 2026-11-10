@@ -1,7 +1,10 @@
 import type { Tool, WebSearchConfig } from "@logician/log-core";
 import type { BrowserManager } from "../features/browser/browser-manager.ts";
 import { createBrowserTool } from "../features/browser/browser-tool.ts";
-import { createCompletionTool } from "../features/eval/completion-tool.ts";
+import {
+	type CompletionToolDeps,
+	createCompletionTool,
+} from "../features/eval/completion-tool.ts";
 import { createEvalTool } from "../features/eval/eval-tool.ts";
 import type { KernelManager } from "../features/eval/kernel-manager.ts";
 import { createWaitTool } from "../features/eval/wait-tool.ts";
@@ -15,6 +18,7 @@ import type { LspClientPool } from "../features/lsp/lsp-client-pool.ts";
 import { createLspTool } from "../features/lsp/lsp-tool.ts";
 import type { MemoriamGateway } from "../features/memoriam/memoriam-gateway.ts";
 import { createRetainTool } from "../features/memoriam/retain-tool.ts";
+import type { TaskStore } from "../features/tasks/state.ts";
 import { createInternalUrlRouter } from "../resources/default-router.ts";
 import type { InternalUrlRouter } from "../resources/router.ts";
 import { ast_edit } from "./ast-edit.ts";
@@ -48,6 +52,7 @@ export interface DefaultToolsOptions {
 	graphicianEnabled?: boolean;
 	// Pre-constructed kernel manager for eval/workpool tools.
 	kernelManager?: KernelManager;
+	completionConfig?: CompletionToolDeps["getConfig"];
 	// Named processes belong to the owning runtime when supplied.
 	hubManager?: HubProcessManager;
 	// Pre-constructed browser manager for browser automation.
@@ -56,6 +61,7 @@ export interface DefaultToolsOptions {
 	lspPool?: LspClientPool;
 	// Whether to include the `todo` tool (default: true).
 	todoEnabled?: boolean;
+	taskStore?: TaskStore | undefined;
 	// Memoriam gateway; when enabled, adds the `retain` tool. Requires sessionId.
 	memoriam?: MemoriamGateway;
 	sessionId?: string;
@@ -154,13 +160,19 @@ export function createDefaultTools(opts: DefaultToolsOptions = {}): Tool[] {
 		git,
 		resolve,
 		reject,
-		...getBuiltInTools({ todoEnabled: opts.todoEnabled }),
+		...getBuiltInTools({
+			todoEnabled: opts.todoEnabled,
+			taskStore: opts.taskStore,
+		}),
 		web_fetch,
 		...(opts.kernelManager
 			? [
 					createEvalTool({ kernel: opts.kernelManager }),
 					createWorkpoolTool({ kernel: opts.kernelManager }),
-					createCompletionTool({ kernel: opts.kernelManager }),
+					createCompletionTool({
+						kernel: opts.kernelManager,
+						getConfig: opts.completionConfig,
+					}),
 					createWaitTool({ kernel: opts.kernelManager }),
 				]
 			: []),

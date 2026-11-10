@@ -17,6 +17,7 @@ import type { TtsrCoordinator } from "../../rules/ttsr-coordinator.ts";
 /** Optional TTSR coordinator for mid-stream rule interception. */
 interface BuildCallbacksOptions {
 	ttsr?: TtsrCoordinator | undefined;
+	isActive?: (() => boolean) | undefined;
 }
 
 /**
@@ -35,21 +36,28 @@ export function buildStreamingCallbacks(
 	options?: BuildCallbacksOptions,
 ): GenerateCallbacks {
 	const ttsr = options?.ttsr;
+	const isActive = options?.isActive ?? (() => true);
+	const emit = (event: AgentEvent) => {
+		if (isActive()) queueProviderEvent(event);
+	};
 
 	return {
 		onDelta: delta => {
+			if (!isActive()) return;
 			ttsr?.onDelta(delta);
-			queueProviderEvent({ type: "text_delta", turnId, delta });
+			emit({ type: "text_delta", turnId, delta });
 		},
 		onThinking: delta => {
+			if (!isActive()) return;
 			ttsr?.onThinking(delta);
-			queueProviderEvent({ type: "thinking_delta", turnId, delta });
+			emit({ type: "thinking_delta", turnId, delta });
 		},
-		onTextStart: () => queueProviderEvent({ type: "text_start", turnId }),
-		onTextEnd: () => queueProviderEvent({ type: "text_end", turnId }),
+		onTextStart: () => emit({ type: "text_start", turnId }),
+		onTextEnd: () => emit({ type: "text_end", turnId }),
 		onToolCallStart: (toolCallId, toolName, args) => {
+			if (!isActive()) return;
 			ttsr?.onToolCallStart(toolCallId, toolName, args);
-			queueProviderEvent({
+			emit({
 				type: "tool_call_start",
 				toolCallId,
 				toolName,
@@ -57,15 +65,16 @@ export function buildStreamingCallbacks(
 			});
 		},
 		onToolCallDelta: (toolCallId, delta) => {
+			if (!isActive()) return;
 			ttsr?.onToolCallDelta(toolCallId, delta);
-			queueProviderEvent({
+			emit({
 				type: "tool_call_delta",
 				toolCallId,
 				delta,
 			});
 		},
 		onToolCallIdUpdate: (previousToolCallId, toolCallId) =>
-			queueProviderEvent({
+			emit({
 				type: "tool_call_id_update",
 				previousToolCallId,
 				toolCallId,
@@ -82,14 +91,14 @@ export function buildStreamingCallbacks(
 			// that closes the in-progress thinking chunk, fragmenting one
 			// reasoning segment into two.
 			if (snapshot.content || snapshot.toolCalls.length) {
-				queueProviderEvent({
+				emit({
 					type: "message_update",
 					turnId,
 					message: createAssistantMessage(snapshot.content, snapshot.toolCalls),
 				});
 			}
 			if (snapshot.reasoning) {
-				queueProviderEvent({
+				emit({
 					type: "message_reasoning_update",
 					turnId,
 					reasoning: snapshot.reasoning,

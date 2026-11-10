@@ -1,6 +1,7 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
 import {
+	applyThinkingLevel,
 	cycleInferenceMode,
 	INFERENCE_MODE_ORDER,
 	type InferenceMode,
@@ -44,4 +45,28 @@ void test("inference mode cycling reaches every preset and wraps", () => {
 		...INFERENCE_MODE_ORDER.slice(start + 1),
 		...INFERENCE_MODE_ORDER.slice(0, start + 1),
 	]);
+});
+
+void test("rejected inference and thinking settings preserve local state and display", () => {
+	const { ctx, savedNotifications } = createContext();
+	let displayUpdates = 0;
+	ctx.statusPanel.update = () => {
+		displayUpdates++;
+	};
+	const failure = new Error("runtime rejected update");
+	ctx.bridge.updateSettings = () => {
+		throw failure;
+	};
+	assert.throws(
+		() => setInferenceMode(ctx as never, "auto"),
+		error => error === failure,
+	);
+	assert.equal(ctx.inferenceMode, "instruct-general");
+	assert.throws(
+		() => applyThinkingLevel(ctx as never, "high"),
+		error => error === failure,
+	);
+	assert.equal(ctx.thinkingLevel, "off");
+	assert.equal(displayUpdates, 0);
+	assert.deepEqual(savedNotifications, []);
 });

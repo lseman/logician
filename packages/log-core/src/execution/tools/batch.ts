@@ -1,3 +1,4 @@
+import type { Tool } from "../../contracts/messages.ts";
 import { executePreparedTool } from "./execution.ts";
 import { prepareToolCalls, rejectTruncatedToolCalls } from "./preparation.ts";
 import { runToolSchedule } from "./scheduler.ts";
@@ -21,8 +22,10 @@ export async function executeToolBatch(
 		concurrency:
 			options.toolExecution === "parallel" ? options.maxParallelTools : 1,
 		isSequential: plan =>
-			options.registry.get(plan.prepared.call.name)?.executionMode ===
-			"sequential",
+			isSequentialCall(
+				options.registry.get(plan.prepared.call.name)?.executionMode,
+				plan.args,
+			),
 		execute: plan =>
 			executePreparedTool(plan, executionOptions, error =>
 				failure.abort(error),
@@ -39,4 +42,16 @@ export async function executeToolBatch(
 			.map(outcome => outcome.toolCallId),
 		permissionDenials: plans.filter(plan => plan.permissionDenied).length,
 	};
+}
+
+function isSequentialCall(
+	mode: Tool["executionMode"],
+	args: Record<string, unknown>,
+): boolean {
+	if (mode === undefined) return false;
+	try {
+		return (typeof mode === "function" ? mode(args) : mode) !== "parallel";
+	} catch {
+		return true;
+	}
 }

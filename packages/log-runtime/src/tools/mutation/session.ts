@@ -35,7 +35,7 @@ export interface MutationProposal {
 export interface MutationResult {
 	/** Whether content was written to disk. */
 	applied: boolean;
-	/** Whether `after` differs from `before`. */
+	/** Whether content differs or a new file is created. */
 	changed: boolean;
 	/** Absolute path of the affected file. */
 	path: string;
@@ -82,6 +82,8 @@ export interface MutationHandle {
 }
 
 export interface MutationPathPolicy {
+	/** Lifetime of the tool call that owns these mutations. */
+	signal?: AbortSignal;
 	/** Allowed absolute paths. */
 	allowedPaths?: string[];
 	/** Allow all paths regardless of allowedPaths. */
@@ -147,6 +149,11 @@ export class MutationSession {
 		proposal: MutationProposal,
 		writeOptions?: AtomicWriteOptions,
 	): Promise<MutationResult> {
+		const signal =
+			this.#policy.signal && writeOptions?.signal
+				? AbortSignal.any([this.#policy.signal, writeOptions.signal])
+				: (this.#policy.signal ?? writeOptions?.signal);
+		signal?.throwIfAborted();
 		// ── Path policy validation ───────────────────────────────────────────
 		const resolved = proposal.path.startsWith("/")
 			? proposal.path
@@ -160,11 +167,11 @@ export class MutationSession {
 
 		const beforeHash = this.#hash(proposal.before);
 		const afterHash = this.#hash(proposal.after);
-		const changed = beforeHash !== afterHash;
+		const changed = proposal.newFile === true || beforeHash !== afterHash;
 		const linesChanged = changed
 			? Math.max(
-					proposal.after.split("\n").length,
-					proposal.before.split("\n").length,
+					proposal.after === "" ? 0 : proposal.after.split("\n").length,
+					proposal.before === "" ? 0 : proposal.before.split("\n").length,
 				)
 			: 0;
 
@@ -226,12 +233,17 @@ export class MutationSession {
 		}
 
 		// ── Atomic write ─────────────────────────────────────────────────────
+		let applied = false;
 		try {
 			const opts = {
 				...writeOptions,
+				signal,
 				expectedContent: changed ? proposal.before : undefined,
+				expectedMissing:
+					proposal.newFile === true || writeOptions?.expectedMissing,
 			};
 			await atomicWriteFile(resolved, proposal.after, opts);
+			applied = true;
 
 			// Clear the snapshot in the edit store so stale detection is reset.
 			this.#store.clearSnapshot(resolved);
@@ -261,17 +273,23 @@ export class MutationSession {
 			const errorMessage =
 				error instanceof Error ? error.message : String(error);
 			return {
-				applied: false,
+				applied,
 				changed: true,
 				path: resolved,
 				beforeHash,
 				afterHash,
 				linesChanged,
-				filesAffected: 0,
+				filesAffected: applied ? 1 : 0,
 				diff: (
-					await generateEditDiffs(resolved, proposal.before, proposal.after)
+					await generateEditDiffs(
+						resolved,
+						proposal.before,
+						proposal.after,
+					).catch(() => ({ diff: "" }))
 				).diff,
-				error: `Failed to write ${resolved}: ${errorMessage}`,
+				error: applied
+					? `Wrote ${resolved}, but post-write processing failed: ${errorMessage}`
+					: `Failed to write ${resolved}: ${errorMessage}`,
 			};
 		}
 	}
@@ -282,6 +300,7 @@ export class MutationSession {
 	 * contract as `apply`).
 	 */
 	async delete(filePath: string, before: string): Promise<MutationResult> {
+		this.#policy.signal?.throwIfAborted();
 		const resolved = filePath.startsWith("/")
 			? filePath
 			: path.resolve(this.#cwd, filePath);
@@ -323,8 +342,11 @@ export class MutationSession {
 			};
 		}
 
+		let applied = false;
 		try {
+			this.#policy.signal?.throwIfAborted();
 			await fs.promises.unlink(resolved);
+			applied = true;
 			this.#store.clearSnapshot(resolved);
 			const normalizedPath = this.#normalizePath(resolved);
 			this.#mutationVersions.set(
@@ -345,15 +367,17 @@ export class MutationSession {
 			const errorMessage =
 				error instanceof Error ? error.message : String(error);
 			return {
-				applied: false,
+				applied,
 				changed: true,
 				path: resolved,
 				beforeHash,
 				afterHash,
-				linesChanged: 0,
-				filesAffected: 0,
+				linesChanged: applied ? current.split("\n").length : 0,
+				filesAffected: applied ? 1 : 0,
 				diff: "",
-				error: `Failed to delete ${resolved}: ${errorMessage}`,
+				error: applied
+					? `Deleted ${resolved}, but post-delete processing failed: ${errorMessage}`
+					: `Failed to delete ${resolved}: ${errorMessage}`,
 			};
 		}
 	}
@@ -368,6 +392,7 @@ export class MutationSession {
 		toPath: string,
 		before: string,
 	): Promise<MutationResult> {
+		this.#policy.signal?.throwIfAborted();
 		const resolvedFrom = fromPath.startsWith("/")
 			? fromPath
 			: path.resolve(this.#cwd, fromPath);
@@ -431,9 +456,12 @@ export class MutationSession {
 			};
 		}
 
+		let applied = false;
 		try {
 			await fs.promises.mkdir(path.dirname(resolvedTo), { recursive: true });
+			this.#policy.signal?.throwIfAborted();
 			await fs.promises.rename(resolvedFrom, resolvedTo);
+			applied = true;
 			this.#store.clearSnapshot(resolvedFrom);
 			this.#store.clearSnapshot(resolvedTo);
 			for (const resolved of [resolvedFrom, resolvedTo]) {
@@ -457,15 +485,17 @@ export class MutationSession {
 			const errorMessage =
 				error instanceof Error ? error.message : String(error);
 			return {
-				applied: false,
+				applied,
 				changed: true,
-				path: resolvedFrom,
+				path: applied ? resolvedTo : resolvedFrom,
 				beforeHash,
 				afterHash,
 				linesChanged: 0,
-				filesAffected: 0,
+				filesAffected: applied ? 1 : 0,
 				diff: "",
-				error: `Failed to move ${resolvedFrom} to ${resolvedTo}: ${errorMessage}`,
+				error: applied
+					? `Moved ${resolvedFrom} to ${resolvedTo}, but post-move processing failed: ${errorMessage}`
+					: `Failed to move ${resolvedFrom} to ${resolvedTo}: ${errorMessage}`,
 			};
 		}
 	}

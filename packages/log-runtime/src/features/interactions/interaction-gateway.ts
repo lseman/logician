@@ -134,6 +134,7 @@ export class InteractionGateway {
 	}
 
 	respondToPermission(id: string, decision: PermissionDecision): boolean {
+		if (!["allow", "deny", "always"].includes(decision)) return false;
 		const resolve = this.permissionResolvers.get(id);
 		if (!resolve) return false;
 		this.permissionResolvers.delete(id);

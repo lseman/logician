@@ -3,6 +3,7 @@ import {
 	type EventJournalQuery,
 } from "@logician/log-core/event-journal";
 import type { RuntimeEvent } from "@logician/log-core/events";
+import { notifyObserver } from "@logician/log-core/observers";
 import {
 	type AgentProtocolCorrelation,
 	type AgentProtocolNotification,
@@ -135,11 +136,7 @@ export class RuntimeEventBus {
 		let replaying = true;
 		const buffered: AgentProtocolNotification[] = [];
 		const deliver = (notification: AgentProtocolNotification) => {
-			try {
-				callback(notification);
-			} catch {
-				/* Client failures cannot interrupt the runtime. */
-			}
+			notifyObserver(callback, notification);
 		};
 		const subscriber: ProtocolCallback = notification => {
 			if (replaying) buffered.push(notification);

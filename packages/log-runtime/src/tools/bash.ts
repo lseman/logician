@@ -3,13 +3,10 @@
 // Ported from Pi with logician integration.
 
 import { spawn } from "node:child_process";
-import { constants, access as fsAccess, readFile } from "node:fs/promises";
+import { constants, access as fsAccess } from "node:fs/promises";
 
 import type { Tool, ToolResult } from "@logician/log-core";
-import type { MinimizeResult } from "@logician/log-natives";
-import { ArtifactRegistry } from "../resources/artifact-manager.ts";
 import { defaultTaskManager } from "../utilities/background-task-registry.ts";
-import { minimizeBashOutput } from "../utilities/minimize.ts";
 import {
 	getShellConfig,
 	getShellEnv,
@@ -21,11 +18,17 @@ import { getPersistentTerminalManager } from "../utilities/terminal-pool.ts";
 import {
 	DEFAULT_MAX_BYTES,
 	DEFAULT_MAX_LINES,
-	formatSize,
 	makeUpdateThrottler,
 	OutputAccumulator,
-	type TruncationResult,
 } from "../utilities/truncate.ts";
+
+import {
+	appendStatus,
+	type BashDetails,
+	prepareBashOutput,
+} from "./bash/output.ts";
+
+export type { BashDetails } from "./bash/output.ts";
 
 const bashSchema = {
 	type: "object",
@@ -127,26 +130,6 @@ interface BashBatchResult {
 	signal: string | null;
 	status: CommandExecutionResult["status"] | "skipped";
 	details?: BashDetails;
-}
-
-export interface BashDetails {
-	truncation?: {
-		truncated: boolean;
-		totalLines: number;
-		totalBytes: number;
-		outputLines: number;
-		outputBytes: number;
-		lastLinePartial?: boolean;
-		truncatedBy?: "lines" | "bytes";
-		maxLines: number;
-		maxBytes: number;
-	};
-	fullOutputPath?: string;
-	taskId?: string;
-	pid?: number | null;
-	logFilePath?: string;
-	status?: string;
-	[key: string]: unknown;
 }
 
 // ── Destructive command guard ────────────────────────────────────────────────
@@ -354,11 +337,25 @@ async function executeSingleCommand(
 		let transitionedToBackground = false;
 		let asyncTimer: NodeJS.Timeout | undefined;
 
-		const settle = (fn: () => void) => {
+		const settle = (
+			fn: () => void | Promise<void>,
+			outcome: Pick<CommandExecutionResult, "exitCode" | "signal"> = {
+				exitCode: null,
+				signal: null,
+			},
+		) => {
 			if (!settled) {
 				settled = true;
 				if (asyncTimer) clearTimeout(asyncTimer);
-				fn();
+				void Promise.resolve()
+					.then(fn)
+					.catch(error => {
+						resolve({
+							content: `Error: Failed to prepare command result: ${error instanceof Error ? error.message : String(error)}`,
+							...outcome,
+							status: "failed",
+						});
+					});
 			}
 		};
 
@@ -489,97 +486,57 @@ async function executeSingleCommand(
 			if (timeoutHandle) clearTimeout(timeoutHandle);
 			ctx.signal?.removeEventListener("abort", onAbort);
 
-			settle(async () => {
-				// Flush the capture to disk (if any) before reading the full
-				// text, so minimization sees a complete buffer.
-				await output.closeTempFile();
-				// Minimize chatty output (e.g. cargo test) before snapshotting.
-				// The full original is persisted as an artifact and the
-				// minimized replacement takes its place in the tool result.
-				let minimizedNote: string | undefined;
-				if (code !== null) {
-					const fullText = await output.getFullText();
-					const minimized = fullText
-						? await minimizeBashOutput(command, fullText, code)
-						: null;
-					if (minimized) {
-						const originalArtifactId = await saveMinimizedOriginal(
-							minimized.originalText,
-						);
-						output.replaceContent(minimized.text);
-						minimizedNote = minimizedNoteText(minimized, originalArtifactId);
+			settle(
+				async () => {
+					const { text, details, minimizedNote } = await prepareBashOutput(
+						output,
+						command,
+						code,
+						signal,
+					);
+					if (hasError) return;
+
+					// Check for abort
+					if (ctx.signal?.aborted) {
+						resolve({
+							content: appendStatus(
+								text === "(no output)" ? "" : text,
+								"Command aborted",
+							),
+							details,
+							exitCode: code,
+							signal,
+							status: "aborted",
+						});
+						return;
 					}
-				}
-				const snapshot = output.snapshot({ persistIfTruncated: true });
 
-				// Save truncated output to artifact if available
-				let artifactId: string | undefined;
-				if (snapshot.fullOutputPath && snapshot.truncation.truncated) {
-					const id = await saveTruncatedOutput(snapshot.fullOutputPath);
-					artifactId = id ?? undefined;
-				}
-				if (hasError) return;
+					// Check for timeout
+					if (timedOut) {
+						resolve({
+							content: appendStatus(
+								text === "(no output)" ? "" : text,
+								`Command timed out after ${timeoutSeconds} seconds`,
+							),
+							details,
+							exitCode: code,
+							signal,
+							status: "timed_out",
+						});
+						return;
+					}
 
-				// Check for abort
-				if (ctx.signal?.aborted) {
-					const { text, details } = formatOutput(
-						snapshot,
-						code,
-						signal,
-						output.getLastLineBytes(),
-						artifactId,
-					);
+					// Build result
 					resolve({
-						content: appendStatus(
-							text === "(no output)" ? "" : text,
-							"Command aborted",
-						),
+						content: minimizedNote ? `${text}\n\n${minimizedNote}` : text,
 						details,
 						exitCode: code,
 						signal,
-						status: "aborted",
+						status: code === 0 ? "completed" : "failed",
 					});
-					return;
-				}
-
-				// Check for timeout
-				if (timedOut) {
-					const { text, details } = formatOutput(
-						snapshot,
-						code,
-						signal,
-						output.getLastLineBytes(),
-						artifactId,
-					);
-					resolve({
-						content: appendStatus(
-							text === "(no output)" ? "" : text,
-							`Command timed out after ${timeoutSeconds} seconds`,
-						),
-						details,
-						exitCode: code,
-						signal,
-						status: "timed_out",
-					});
-					return;
-				}
-
-				// Build result
-				const { text, details } = formatOutput(
-					snapshot,
-					code,
-					signal,
-					output.getLastLineBytes(),
-					artifactId,
-				);
-				resolve({
-					content: minimizedNote ? `${text}\n\n${minimizedNote}` : text,
-					details,
-					exitCode: code,
-					signal,
-					status: code === 0 ? "completed" : "failed",
-				});
-			});
+				},
+				{ exitCode: code, signal },
+			);
 		});
 	});
 }
@@ -774,119 +731,4 @@ function toBatchResult(
 
 function isBatchFailure(result: BashBatchResult): boolean {
 	return ["failed", "timed_out", "aborted"].includes(result.status);
-}
-
-/** Save truncated output to artifact storage and return the artifact ID. */
-async function saveTruncatedOutput(
-	fullOutputPath: string,
-): Promise<string | null> {
-	const registry = ArtifactRegistry.instance();
-	if (!registry.getManager()) return null;
-	try {
-		const content = await readFile(fullOutputPath, "utf-8").catch(() => null);
-		if (!content) return null;
-		return registry.save(content, "bash");
-	} catch {
-		return null;
-	}
-}
-
-/**
- * Persist the full original output before the minimizer replaces it, so the
- * model can still retrieve it. Returns the artifact ID, or null when no
- * artifact manager is available or the save fails.
- */
-async function saveMinimizedOriginal(
-	originalText: string,
-): Promise<string | null> {
-	const registry = ArtifactRegistry.instance();
-	if (!registry.getManager() || !originalText) return null;
-	try {
-		return await registry.save(originalText, "bash");
-	} catch {
-		return null;
-	}
-}
-
-/**
- * One-line notice appended to a minimized tool result, pointing the model at
- * the persisted original output.
- */
-function minimizedNoteText(
-	result: MinimizeResult,
-	artifactId: string | null,
-): string {
-	const original = formatSize(result.inputBytes);
-	const minimized = formatSize(result.outputBytes);
-	const ref = artifactId ? ` Full output: local://${artifactId}.` : "";
-	return `[minimized by ${result.filter} filter: ${original} → ${minimized}.${ref}]`;
-}
-
-function formatOutput(
-	snapshot: {
-		content: string;
-		truncation: TruncationResult;
-		fullOutputPath?: string;
-	},
-	code: number | null,
-	signal: string | null,
-	lastLineBytes = 0,
-	artifactId?: string,
-): { text: string; details: BashDetails | undefined } {
-	const truncation = snapshot.truncation;
-	const emptyText = "(no output)";
-	let text = snapshot.content || emptyText;
-	let details: BashDetails | undefined;
-
-	if (truncation.truncated) {
-		const startLine = truncation.totalLines - truncation.outputLines + 1;
-		const endLine = truncation.totalLines;
-		const displayPath = artifactId
-			? `local://${artifactId}`
-			: snapshot.fullOutputPath;
-
-		const notices: string[] = [];
-		if (truncation.lastLinePartial) {
-			notices.push(
-				`Showing last ${formatSize(truncation.outputBytes)} of line ${endLine} (line is ${formatSize(lastLineBytes)}). Full output: ${displayPath}`,
-			);
-		} else if (truncation.truncatedBy === "lines") {
-			notices.push(
-				`Showing lines ${startLine}-${endLine} of ${truncation.totalLines}. Full output: ${displayPath}`,
-			);
-		} else {
-			notices.push(
-				`Showing lines ${startLine}-${endLine} of ${truncation.totalLines} (${formatSize(DEFAULT_MAX_BYTES)} limit). Full output: ${displayPath}`,
-			);
-		}
-
-		text += `\n\n[${notices.join(". ")}]`;
-		details = {
-			truncation: {
-				truncated: true,
-				totalLines: truncation.totalLines,
-				totalBytes: truncation.totalBytes,
-				outputLines: truncation.outputLines,
-				outputBytes: truncation.outputBytes,
-				lastLinePartial: truncation.lastLinePartial,
-				truncatedBy: truncation.truncatedBy ?? undefined,
-				maxLines: truncation.maxLines,
-				maxBytes: truncation.maxBytes,
-			},
-			fullOutputPath: snapshot.fullOutputPath,
-			artifactId,
-		};
-	}
-
-	if (code !== 0 && code !== null) {
-		text = appendStatus(text, `Command exited with code ${code}`);
-	} else if (code === null && signal) {
-		text = appendStatus(text, `Command terminated by signal ${signal}`);
-	}
-
-	return { text, details };
-}
-
-function appendStatus(text: string, status: string): string {
-	return `${text ? `${text}\n\n` : ""}${status}`;
 }

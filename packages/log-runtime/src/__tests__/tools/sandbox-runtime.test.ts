@@ -2,6 +2,8 @@ import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
+	buildBwrapCommand,
+	createSandboxTool,
 	getDefaultSandboxProfile,
 	sandbox,
 	setDefaultSandboxProfile,
@@ -162,6 +164,8 @@ void test("sandbox host execution cancels a running process group", async () => 
 	if (typeof result === "string") return;
 	assert.equal(result.isError, true);
 	assert.equal(result.details?.status, "aborted");
+	assert.match(result.content, /\[Command aborted\]/);
+	assert.doesNotMatch(result.content, /Command terminated by signal/);
 }, 3000);
 
 void bwrapTest(
@@ -176,6 +180,43 @@ void bwrapTest(
 		if (typeof result === "string") return;
 		assert.equal(result.isError, true);
 		assert.equal(result.details?.status, "timed_out");
+		assert.match(result.content, /\[Command timed out after 0\.05 seconds\]/);
+		assert.doesNotMatch(result.content, /Command terminated by signal/);
 	},
 	3000,
 );
+
+void test("invalid dynamic sandbox profiles fail before launch and preserve the default", async () => {
+	const before = getDefaultSandboxProfile();
+	for (const profile of [
+		undefined,
+		null,
+		false,
+		"",
+		"CODE",
+		"missing",
+		{},
+		["none"],
+	]) {
+		assert.throws(
+			() => setDefaultSandboxProfile(profile as never),
+			/Invalid sandbox profile/,
+		);
+		assert.equal(getDefaultSandboxProfile(), before);
+		assert.throws(
+			() =>
+				buildBwrapCommand(
+					"echo must-not-run",
+					profile as never,
+					process.cwd(),
+					"/tmp",
+				),
+			/Invalid sandbox profile/,
+		);
+		const invalid = createSandboxTool(() => profile as never);
+		await assert.rejects(
+			invalid.execute({ command: "echo must-not-run" }, { cwd: process.cwd() }),
+			/Invalid sandbox profile/,
+		);
+	}
+});

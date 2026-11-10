@@ -4,6 +4,7 @@ import {
 	chmod,
 	lstat,
 	open,
+	readFile,
 	rename,
 	stat,
 	unlink,
@@ -11,6 +12,7 @@ import {
 import { basename, dirname, join } from "node:path";
 
 export interface AtomicWriteOptions {
+	signal?: AbortSignal;
 	/** Exact content observed before computing the replacement. */
 	expectedContent?: string;
 	/** Fail if another process creates the target before the rename. */
@@ -29,6 +31,7 @@ export async function atomicWriteFile(
 	content: string,
 	options: AtomicWriteOptions = {},
 ): Promise<void> {
+	options.signal?.throwIfAborted();
 	let mode: number | undefined;
 	try {
 		const linkInfo = await lstat(filePath);
@@ -55,6 +58,7 @@ export async function atomicWriteFile(
 	);
 	let tempCreated = false;
 	try {
+		options.signal?.throwIfAborted();
 		const handle = await open(tempPath, "wx", mode);
 		tempCreated = true;
 		try {
@@ -64,9 +68,17 @@ export async function atomicWriteFile(
 			await handle.close();
 		}
 
-		// Note: expectedContent verification is intentionally skipped here.
-		// The edit tool already checks isStaleSinceRead() before writing,
-		// making this redundant readFile + full-text comparison unnecessary overhead.
+		if (
+			options.expectedContent !== undefined &&
+			!options.skipContentCheck &&
+			!options.expectedMissing
+		) {
+			const current = await readFile(filePath, "utf8");
+			if (current !== options.expectedContent)
+				throw new Error(
+					`${filePath} changed while the write was being prepared. Read it again before overwriting.`,
+				);
+		}
 		if (options.expectedMissing) {
 			try {
 				await lstat(filePath);
@@ -87,8 +99,9 @@ export async function atomicWriteFile(
 			}
 		}
 
+		if (mode !== undefined) await chmod(tempPath, mode);
+		options.signal?.throwIfAborted();
 		await rename(tempPath, filePath);
-		if (mode !== undefined) await chmod(filePath, mode);
 		tempCreated = false;
 	} finally {
 		if (tempCreated) await unlink(tempPath).catch(() => {});
@@ -105,8 +118,9 @@ export async function atomicWriteFile(
 export async function appendToFile(
 	filePath: string,
 	chunk: string,
-	options: { expectedSizeBefore?: number } = {},
+	options: { expectedSizeBefore?: number; signal?: AbortSignal } = {},
 ): Promise<{ newSize: number }> {
+	options.signal?.throwIfAborted();
 	const linkInfo = await lstat(filePath).catch(() => null);
 	if (linkInfo?.isSymbolicLink()) {
 		throw new Error(`Refusing to append to symbolic link: ${filePath}`);
@@ -120,6 +134,7 @@ export async function appendToFile(
 			);
 		}
 	}
+	options.signal?.throwIfAborted();
 	await appendFile(filePath, chunk, "utf8");
 	const after = await stat(filePath);
 	return { newSize: after.size };

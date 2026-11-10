@@ -1184,3 +1184,87 @@ void test("pre-aborted prompts cannot call startup hooks or the provider", async
 	assert.equal(backend.calls, 0);
 	assert.equal(harness.phase, "idle");
 });
+
+void test("parent cancellation releases session-owned compaction without a late retry", async () => {
+	const entered = Promise.withResolvers<AbortSignal | undefined>();
+	const release = Promise.withResolvers<void>();
+	const parent = new AbortController();
+	const backend = new FakeBackend([
+		() => {
+			throw new BackendError({ category: "context_full", message: "full" });
+		},
+	]);
+	const harness = new AgentSession({
+		backend,
+		maxIterations: 2,
+		config: {
+			baseUrl: "http://fake",
+			model: "fake",
+			systemPrompt: "test",
+			executionProfile: "minimal",
+			proactiveCompactionEnabled: false,
+			hooks: {
+				beforeCompact: async (_ctx, signal) => {
+					entered.resolve(signal);
+					await release.promise;
+					return { summary: "late compaction" };
+				},
+			},
+		},
+	});
+	const running = harness.prompt("work", { signal: parent.signal }).then(
+		value => value,
+		error => error,
+	);
+	try {
+		const signal = await entered.promise;
+		parent.abort();
+		await running;
+		assert.equal(signal?.aborted, true);
+		assert.equal(harness.phase, "idle");
+		assert.equal(backend.calls, 1);
+		release.resolve();
+		await Bun.sleep(0);
+		assert.equal(backend.calls, 1);
+		assert.equal(
+			harness.messages.some(
+				message => String(message.role) === "compactionSummary",
+			),
+			false,
+		);
+	} finally {
+		release.resolve();
+		parent.abort();
+		await running;
+	}
+}, 2000);
+
+void test("clearHistory rejects active turns before changing canonical history", async () => {
+	const entered = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	const backend = new FakeBackend([
+		async () => {
+			entered.resolve();
+			await release.promise;
+			return textResponse("done");
+		},
+	]);
+	const harness = makeHarness(backend);
+	const running = harness.prompt("preserve this turn");
+	try {
+		await entered.promise;
+		const before = harness.messages;
+		assert.throws(
+			() => harness.clearHistory(),
+			/clearHistory.*idle|busy|active|while/i,
+		);
+		assert.deepEqual(harness.messages, before);
+		release.resolve();
+		await running;
+		harness.clearHistory();
+		assert.deepEqual(harness.messages, []);
+	} finally {
+		release.resolve();
+		await running;
+	}
+});

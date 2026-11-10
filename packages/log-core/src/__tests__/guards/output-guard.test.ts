@@ -279,3 +279,33 @@ describe("OutputGuard", () => {
 		assert.strictEqual(result.isRetryable, true);
 	});
 });
+
+it("legacy context mentions use unknown-error safety handling rather than compaction", () => {
+	for (const message of [
+		"context service unavailable",
+		"unknown context field",
+		"request ID too long",
+	]) {
+		const guard = new OutputGuard({ maxRetries: 2 });
+		assert.equal(guard.handleError(new Error(message)).action, "retry");
+		assert.equal(guard.handleError(new Error(message)).action, "abort");
+	}
+});
+
+it("legacy explicit rate limiting takes precedence while typed errors remain authoritative", () => {
+	const guard = new OutputGuard({ maxRetries: 2 });
+	assert.equal(
+		guard.handleError(new Error("429: context quota exceeded")).action,
+		"retry",
+	);
+	const typed = new OutputGuard({ maxRetries: 2 });
+	assert.equal(
+		typed.handleError(
+			new BackendError({
+				category: "client",
+				message: "context length exceeded",
+			}),
+		).action,
+		"abort",
+	);
+});

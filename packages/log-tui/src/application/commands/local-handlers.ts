@@ -1,4 +1,5 @@
 import { executionCommand } from "@logician/log-runtime/commands";
+import { handleSettingsCommand } from "./settings-command.ts";
 // ── Local slash-command registry ───────────────────────────────────────────
 
 import {
@@ -128,123 +129,7 @@ export function createLocalHandlers(
 		},
 		version: () => "Logician 0.2.0 (TypeScript runtime)",
 		eoh: (raw: unknown) => ctx.bridge.eohCommand(String(raw ?? "")),
-		settings: (raw: unknown) => {
-			const args = String(raw ?? "").trim();
-			if (!args) {
-				void ctx.openSettingsSelector();
-				return "";
-			}
-			const [key, value = ""] = args.split(/\s+/, 2);
-			const on = value.toLowerCase() === "on";
-			switch (key.toLowerCase()) {
-				case "thinking":
-					if (!value) return "Usage: /settings thinking <level>";
-					ctx.applyThinkingLevel(value);
-					return `Thinking level: ${value}`;
-				case "model":
-					if (!value) return "Usage: /settings model <name>";
-					ctx.bridge.models.select(value);
-					saveConfigField("model", value);
-					return `Model: ${value}`;
-				case "model-cycle":
-				case "model_cycle":
-					return `Model: ${ctx.bridge.models.cycle() ?? "unchanged"}`;
-				case "temp": {
-					const number = Number(value);
-					if (!Number.isFinite(number) || number < 0 || number > 2)
-						return "Temperature must be between 0 and 2.";
-					ctx.bridge.updateSettings({ temperature: number });
-					saveConfigField("temperature", number);
-					return `Temperature: ${number}`;
-				}
-				case "max-tokens":
-				case "max_tokens": {
-					const number = Number.parseInt(value, 10);
-					if (!Number.isFinite(number) || number < 1)
-						return "Max tokens must be a positive integer.";
-					ctx.bridge.updateSettings({ maxTokens: number });
-					saveConfigField("maxTokens", number);
-					return `Max tokens: ${number}`;
-				}
-				case "max-iterations":
-				case "max_iterations": {
-					const number = Number.parseInt(value, 10);
-					if (!Number.isFinite(number) || number < 1)
-						return "Max iterations must be a positive integer.";
-					ctx.bridge.updateSettings({ maxIterations: number });
-					saveConfigField("maxIterations", number);
-					return `Max iterations: ${number}`;
-				}
-				case "permissions":
-					if (!value) return "Usage: /settings permissions <mode>";
-					ctx.bridge.setPermissionMode(
-						value as "acceptAll" | "acceptEdits" | "ask" | "plan",
-					);
-					saveConfigField("permissionMode", value);
-					return `Permission mode: ${value}`;
-				case "guards":
-					if (!["on", "off", "auto"].includes(value.toLowerCase()))
-						return "Usage: /settings guards <auto|on|off>";
-					ctx.bridge.updateSettings({
-						guardMode: value.toLowerCase() as "auto" | "on" | "off",
-					});
-					saveConfigField(
-						"guardsEnabled",
-						value.toLowerCase() === "auto" ? undefined : on,
-					);
-					return `Guards: ${value.toLowerCase()}`;
-				case "compaction":
-					ctx.bridge.updateSettings({ proactiveCompactionEnabled: on });
-					saveConfigNestedField("compaction", "enabled", on);
-					return `Compaction: ${on ? "on" : "off"}`;
-				case "diagnostics":
-				case "post-edit-diagnostics":
-					ctx.bridge.updateSettings({ postEditDiagnostics: on });
-					saveConfigField("postEditDiagnostics", on);
-					return `Post-edit diagnostics: ${on ? "on" : "off"}`;
-				case "inference-mode":
-				case "inference_mode": {
-					const modes = [
-						"auto",
-						"none",
-						"thinking-general",
-						"thinking-coding",
-						"instruct-general",
-						"instruct-reasoning",
-						"instruct-coding",
-						"deterministic",
-						"creative",
-						"analytical",
-					];
-					if (!value) {
-						return `Usage: /settings inference-mode <mode>\n\nValid: ${modes.join(", ")}`;
-					}
-					if (!modes.includes(value.toLowerCase())) {
-						return `Invalid mode "${value}". Valid: ${modes.join(", ")}`;
-					}
-					ctx.setInferenceMode(value);
-					return `Inference mode: ${value}`;
-				}
-				case "execution-policy":
-				case "execution_policy": {
-					const normalized = value === "auto" ? "autonomous" : value;
-					const valid: Array<"autonomous" | "minimal"> = [
-						"autonomous",
-						"minimal",
-					];
-					if (!value) {
-						return `Usage: /settings execution-policy <mode>\n\nValid: ${valid.join(", ")}`;
-					}
-					if (!valid.includes(normalized as (typeof valid)[number])) {
-						return `Invalid policy "${value}". Valid: ${valid.join(", ")}`;
-					}
-					ctx.setExecutionProfile(normalized as "autonomous" | "minimal");
-					return `Execution mode: ${normalized === "autonomous" ? "auto" : "minimal"}`;
-				}
-				default:
-					return `Unknown setting "${key}". Use /settings to list available settings.`;
-			}
-		},
+		settings: raw => handleSettingsCommand(ctx, raw),
 		getContext: () => {
 			return ctx.bridge.getContext();
 		},

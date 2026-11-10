@@ -1,6 +1,6 @@
 import type { Message } from "../../contracts/messages.ts";
 import { createToolResultMessage } from "../../providers/messages.ts";
-import { runToolHook } from "./hooks.ts";
+import { runCancellableHook } from "../hooks.ts";
 import { evaluatePermission } from "./permissions.ts";
 import {
 	CANCELLED_TOOL_RESULT,
@@ -63,7 +63,7 @@ export async function prepareToolCalls(
 			prepared.error !== undefined ||
 			!options.hooks?.beforeToolCall
 				? undefined
-				: await runToolHook("before tool call", signal, hookSignal =>
+				: await runCancellableHook("before tool call", signal, hookSignal =>
 						options.hooks?.beforeToolCall?.(context, hookSignal),
 					);
 		const args = before?.args ?? prepared.args;

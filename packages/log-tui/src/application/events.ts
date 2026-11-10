@@ -28,6 +28,7 @@ import type { WorkSurface } from "../status/work-surface.ts";
 import type { TuiHandle } from "../terminal/core.ts";
 import { theme } from "../terminal/theme.ts";
 import { GitStatusMonitor, getGitVersion } from "./diagnostics/git-status.ts";
+import { AsyncRefresh } from "./runtime/async-refresh.ts";
 import { registerRuntimeCommandContributions } from "./runtime/command-contributions.ts";
 import { formatStartupMessage } from "./startup/message.ts";
 
@@ -54,8 +55,22 @@ export interface BridgeEventHandlerCtx {
 	_autoSaveTurn: () => void;
 }
 
+function createMcpStatusRefresh(ctx: BridgeEventHandlerCtx) {
+	return new AsyncRefresh(
+		() => ctx.bridge.getState(),
+		state => {
+			ctx.statusPanel.update({
+				mcpServerCount: Number(state.mcp_servers || 0),
+				mcpLoading: false,
+			});
+			ctx.tui.requestRender();
+		},
+	);
+}
+
 export function setupBridge(ctx: BridgeEventHandlerCtx): () => void {
 	let disposed = false;
+	const startup = new AbortController();
 	const git = new GitStatusMonitor(status => {
 		if (disposed) return;
 		updateGitFooter(ctx, status);
@@ -67,11 +82,19 @@ export function setupBridge(ctx: BridgeEventHandlerCtx): () => void {
 		ctx.tui.requestRender();
 	});
 	void git.refresh();
+	const mcp = createMcpStatusRefresh(ctx);
 	const eventHandler = (event: RuntimeEvent): void => {
 		if (disposed) return;
-		handleEvent(ctx, event, () => {
-			void git.refresh();
-		});
+		handleEvent(
+			ctx,
+			event,
+			() => {
+				void git.refresh();
+			},
+			() => {
+				void mcp.refresh();
+			},
+		);
 	};
 
 	const unsubscribeEvents = ctx.bridge.events.subscribe(notification =>
@@ -102,12 +125,13 @@ export function setupBridge(ctx: BridgeEventHandlerCtx): () => void {
 			// overlap.
 			const turns = ctx.transcript.getTurns();
 			if (turns.length === 0) {
+				const project = await getGitVersion(process.cwd(), startup.signal);
+				if (disposed || ctx.transcript.getTurns().length > 0) return;
 				const message = formatStartupMessage(state, {
 					configPath: ctx.configPath,
-					project: (await getGitVersion()) || "-",
+					project: project || "-",
 					themeName: theme.name,
 				});
-				if (disposed) return;
 				if (message) {
 					ctx.transcript.addBannerMessage(message);
 					ctx.transcriptDisplay.setTurns(ctx.transcript.getTurns());
@@ -127,7 +151,9 @@ export function setupBridge(ctx: BridgeEventHandlerCtx): () => void {
 	return () => {
 		if (disposed) return;
 		disposed = true;
+		startup.abort();
 		git.dispose();
+		mcp.dispose();
 		unsubscribeEvents();
 		unsubscribeErrors();
 	};
@@ -137,6 +163,7 @@ export function handleEvent(
 	ctx: BridgeEventHandlerCtx,
 	event: RuntimeEvent,
 	refreshGit: () => void,
+	refreshMcp?: () => void,
 ): void {
 	// Update transcript state
 	if (isTranscriptEvent(event)) ctx.transcript.handleEvent(event);
@@ -412,22 +439,36 @@ export function handleEvent(
 				}),
 			});
 			break;
-		case "compaction":
+		case "compaction": {
+			const before = event.tokensBefore;
+			const after = event.tokensAfter;
+			if (
+				typeof before !== "number" ||
+				typeof after !== "number" ||
+				!Number.isFinite(before) ||
+				!Number.isFinite(after) ||
+				before < 0 ||
+				after < 0
+			)
+				break;
+			const reduced = after < before;
+			const sizes = `${formatContextSize(before)} -> ${formatContextSize(after)}`;
 			ctx.transcript.handleEvent({
 				type: "notice",
 				level: "info",
 				label: "Compaction",
-				text: `Context compacted (${formatContextSize(
-					Number(event.tokensBefore || 0),
-				)} -> ${formatContextSize(Number(event.tokensAfter || 0))}).`,
+				text: reduced
+					? `Context compacted (${sizes}).`
+					: `Compaction saved no tokens (${sizes}).`,
 			});
 			ctx.transcriptDisplay.setTurns(ctx.transcript.getTurns());
 			ctx.statusPanel.update({
-				phase: "compacted",
-				contextTokens: Number(event.tokensAfter || 0),
-				contextCompacted: true,
+				...(reduced ? { phase: "compacted" } : {}),
+				contextTokens: after,
+				contextCompacted: reduced,
 			});
 			break;
+		}
 		case "model_select":
 			ctx.statusPanel.update({ model: event.model });
 			break;
@@ -442,13 +483,11 @@ export function handleEvent(
 							: "minimal",
 				});
 			} else if (event.label === "MCP") {
-				void ctx.bridge.getState().then(async state => {
-					ctx.statusPanel.update({
-						mcpServerCount: Number(state.mcp_servers || 0),
-						mcpLoading: false,
-					});
-					ctx.tui.requestRender();
-				});
+				if (refreshMcp) refreshMcp();
+				else {
+					// Standalone dispatchers have no setup lifetime; still observe failures.
+					void createMcpStatusRefresh(ctx).refresh();
+				}
 			} else if (event.label === "Memoriam") {
 				ctx.statusPanel.update({
 					memoriamEnabled: ctx.bridge.getSettingsData().memoriamEnabled,

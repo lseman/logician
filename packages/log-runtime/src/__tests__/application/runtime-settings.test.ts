@@ -3,7 +3,7 @@ import type { AgentConfig } from "@logician/log-core";
 import {
 	type RuntimeToggleKey,
 	SettingsGateway,
-} from "../../application/support/settings-gateway.ts";
+} from "../../application/configuration/settings-gateway.ts";
 
 describe("SettingsGateway", () => {
 	test("normalizes a client patch into core and feature mutations", () => {

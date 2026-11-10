@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { getEventListeners } from "node:events";
 import {
 	CancellationError,
 	CancellationScope,
@@ -78,4 +79,54 @@ describe("CancellationScope", () => {
 		await scope.close();
 		expect(order).toEqual([2, 1]);
 	});
+});
+
+test("invalid cancellation deadlines reject before retaining parent listeners", () => {
+	const parent = new AbortController();
+	for (const timeoutMs of [
+		-1,
+		Number.NaN,
+		Infinity,
+		-Infinity,
+		2_147_483_648,
+	]) {
+		expect(
+			() =>
+				new CancellationScope({
+					operation: "invalid",
+					parent: parent.signal,
+					timeoutMs,
+				}),
+		).toThrow(RangeError);
+		expect(getEventListeners(parent.signal, "abort")).toHaveLength(0);
+	}
+});
+
+test("zero disables the deadline and the maximum timer does not overflow into immediate cancellation", async () => {
+	for (const timeoutMs of [0, 2_147_483_647]) {
+		const parent = new AbortController();
+		const scope = new CancellationScope({
+			operation: "bounded",
+			parent: parent.signal,
+			timeoutMs,
+		});
+		try {
+			await Bun.sleep(5);
+			expect(scope.signal.aborted).toBe(false);
+		} finally {
+			await scope.close();
+		}
+		expect(getEventListeners(parent.signal, "abort")).toHaveLength(0);
+	}
+});
+
+test("fractional cancellation deadlines round upward and report the effective duration", async () => {
+	const scope = new CancellationScope({
+		operation: "fractional",
+		timeoutMs: 1.2,
+	});
+	await expect(
+		scope.run(async () => new Promise<void>(() => {})),
+	).rejects.toThrow("timed out after 2ms");
+	expect(scope.signal.reason).toBeInstanceOf(CancellationError);
 });

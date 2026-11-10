@@ -93,19 +93,24 @@ export function createReadTool(router?: InternalUrlRouter): Tool {
 					ctx,
 					router ?? InternalUrlRouter.instance(),
 				);
+				ctx.signal?.throwIfAborted();
 				const output = formatResourceRead(read, page);
-				if (read.kind === "resource") return output;
-				recordRead(read.path);
+				if (read.kind === "resource")
+					return { content: output, isError: false };
+				recordRead(read.path, read.kind === "file" ? read.snapshot : undefined);
 				// Already viewing the formatted conflicts breakdown — don't
 				// append a second, redundant notice pointing back at itself.
-				if (args.path.endsWith(":conflicts")) return output;
-				return (
-					output +
-					formatConflictNotice(
-						read.resource.content,
-						parseConflictBlocks(read.resource.content, read.path),
-					)
-				);
+				if (args.path.endsWith(":conflicts"))
+					return { content: output, isError: false };
+				return {
+					content:
+						output +
+						formatConflictNotice(
+							read.resource.content,
+							parseConflictBlocks(read.resource.content, read.path),
+						),
+					isError: false,
+				};
 			} catch (error) {
 				return {
 					content:

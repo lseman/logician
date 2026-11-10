@@ -9,6 +9,10 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import {
+	captureSoakProvenance,
+	fingerprintSources,
+} from "./support/soak-provenance.ts";
 
 const worker = process.argv[2] === "--worker";
 const options = worker ? process.argv.slice(3) : process.argv.slice(2);
@@ -18,16 +22,20 @@ const directory = worker
 if (!directory) throw new Error("Missing soak directory");
 const turns = Number(options[0] ?? 120);
 const delayMs = Number(options[1] ?? 250);
+const maintenanceEvery = Number(options[2] ?? 0);
 if (
 	!Number.isSafeInteger(turns) ||
 	turns < 2 ||
 	turns > 1000 ||
 	!Number.isSafeInteger(delayMs) ||
 	delayMs < 0 ||
-	delayMs > 10000
+	delayMs > 10000 ||
+	!Number.isSafeInteger(maintenanceEvery) ||
+	maintenanceEvery < 0 ||
+	maintenanceEvery > turns
 )
 	throw new Error(
-		"Usage: benchmark-harness-soak.ts [turns:2..1000] [provider-delay-ms:0..10000]",
+		"Usage: benchmark-harness-soak.ts [turns:2..1000] [provider-delay-ms:0..10000] [compact-and-restore-every:0..turns]",
 	);
 
 if (!worker) {
@@ -40,6 +48,7 @@ if (!worker) {
 			directory,
 			String(turns),
 			String(delayMs),
+			String(maintenanceEvery),
 		],
 		{
 			cwd: directory,
@@ -67,6 +76,12 @@ if (!worker) {
 		clearTimeout(timeout);
 	}
 } else {
+	const sourceRoot = path.resolve(import.meta.dirname, "../../../..");
+	const provenance = await captureSoakProvenance(sourceRoot);
+	await writeFile(
+		path.join(directory, "source-manifest.json"),
+		`${JSON.stringify(provenance.source, null, 2)}\n`,
+	);
 	const { AgentRuntime } = await import("../application/agent-runtime.ts");
 	await mkdir(directory, { recursive: true });
 	const journal = path.join(directory, "verified-steps.jsonl");
@@ -74,6 +89,15 @@ if (!worker) {
 	let requests = 0;
 	let maxRequestCharacters = 0;
 	let compactions = 0;
+	const recoveries: Array<{
+		step: number;
+		historyHash: string;
+		messages: number;
+		tokensSaved: number;
+		durationMs: number;
+		providerVerified: boolean;
+	}> = [];
+	let pendingRecovery: (typeof recoveries)[number] | undefined;
 	const completed = new Set<number>();
 	const samples: Array<{
 		step: number;
@@ -112,6 +136,14 @@ if (!worker) {
 			maxRequestCharacters = Math.max(maxRequestCharacters, serialized.length);
 			if (!serialized.includes(`Perform harness soak step ${step}.`))
 				throw new Error(`Current request lost at step ${step}`);
+			if (pendingRecovery) {
+				if (!serialized.includes(`Verified step ${pendingRecovery.step}.`))
+					throw new Error(
+						`Restored evidence missing after step ${pendingRecovery.step}`,
+					);
+				pendingRecovery.providerVerified = true;
+				pendingRecovery = undefined;
+			}
 			await Bun.sleep(delayMs);
 			const toolCalls = completed.has(step)
 				? undefined
@@ -175,7 +207,7 @@ if (!worker) {
 			);
 		},
 	});
-	const runtime = new AgentRuntime({
+	const runtimeOptions: ConstructorParameters<typeof AgentRuntime>[0] = {
 		cwd: directory,
 		baseUrl: `http://127.0.0.1:${server.port}`,
 		model: "scripted-soak",
@@ -223,10 +255,15 @@ if (!worker) {
 				},
 			},
 		],
-	});
-	runtime.events.subscribe(({ event }) => {
-		if (event.type === "compaction") compactions++;
-	});
+	};
+	const createRuntime = () => {
+		const instance = new AgentRuntime(runtimeOptions);
+		instance.events.subscribe(({ event }) => {
+			if (event.type === "compaction") compactions++;
+		});
+		return instance;
+	};
+	let runtime = createRuntime();
 	const lag: number[] = [];
 	let lastTick = performance.now();
 	const ticker = setInterval(() => {
@@ -252,6 +289,42 @@ if (!worker) {
 				runtime.isActive()
 			)
 				throw new Error(`Invalid terminal state at step ${step}`);
+			if (
+				maintenanceEvery > 0 &&
+				step % maintenanceEvery === 0 &&
+				step < turns
+			) {
+				const maintenanceStarted = performance.now();
+				const compacted = await runtime.compact("shake");
+				if (!compacted)
+					throw new Error(`No live session to compact at step ${step}`);
+				const serialized = JSON.stringify(
+					runtime.getMessages().filter(message => message.role !== "system"),
+				);
+				const historyPath = path.join(directory, `history-${step}.json`);
+				await writeFile(historyPath, serialized);
+				await runtime.stop();
+				runtime = createRuntime();
+				await runtime.init();
+				const history = JSON.parse(await readFile(historyPath, "utf8"));
+				const restored = runtime.restoreHistory(history);
+				if (
+					!restored ||
+					JSON.stringify(
+						runtime.getMessages().filter(message => message.role !== "system"),
+					) !== serialized
+				)
+					throw new Error(`Disk history restore differs at step ${step}`);
+				pendingRecovery = {
+					step,
+					historyHash: createHash("sha256").update(serialized).digest("hex"),
+					messages: history.length,
+					tokensSaved: compacted.tokensSaved,
+					durationMs: performance.now() - maintenanceStarted,
+					providerVerified: false,
+				};
+				recoveries.push(pendingRecovery);
+			}
 			if (step === 1 || step % 10 === 0 || step === turns) {
 				const memory = process.memoryUsage();
 				samples.push({
@@ -283,13 +356,52 @@ if (!worker) {
 		records.some((record, index) => record.step !== index + 1)
 	)
 		failure ??= "Journal does not match expected steps";
+	if (
+		pendingRecovery ||
+		recoveries.some(recovery => !recovery.providerVerified)
+	)
+		failure ??= "Restored history never reached the provider";
+	if (
+		recoveries.length &&
+		!recoveries.some(recovery => recovery.tokensSaved > 0)
+	)
+		failure ??= "Recovery mode did not exercise any token-reducing compaction";
 	const sortedLag = lag.sort((a, b) => a - b);
+	const durationMs = Math.round(performance.now() - start);
+	const sourceAtEnd = await fingerprintSources(sourceRoot);
+	const unchangedAtEnd = sourceAtEnd.sha256 === provenance.source.sha256;
+	if (!unchangedAtEnd)
+		failure ??= "Workspace sources differ between soak start and end";
 	const report = {
 		kind: "scripted-http-harness-soak",
+		provenance: {
+			git: provenance.git,
+			runtime: provenance.runtime,
+			source: {
+				startSha256: provenance.source.sha256,
+				endSha256: sourceAtEnd.sha256,
+				files: provenance.source.files.length,
+				unchangedAtEnd,
+				manifest: "source-manifest.json",
+				coverage:
+					"Package src text sources and package/root manifests; excludes symlinks, native artifacts, external dependency contents, and non-src assets",
+			},
+		},
+		runtimeOptions: {
+			...runtimeOptions,
+			cwd: "<isolated workspace>",
+			baseUrl: "<loopback scripted HTTP provider>",
+			tools: runtimeOptions.tools?.map(tool => ({
+				name: tool.name,
+				parameters: tool.parameters,
+			})),
+		},
 		startedAt,
-		durationMs: Math.round(performance.now() - start),
+		durationMs,
 		turns,
 		delayMs,
+		maintenanceEvery,
+		recoveries,
 		requests,
 		verifiedSteps: completed.size,
 		compactions,

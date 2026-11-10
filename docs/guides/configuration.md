@@ -24,6 +24,50 @@ made through the UI or `/auto`. Approval prompts use those same current values.
 Settings that require a restart still show resolved file/environment values;
 save warnings retain the underlying project/environment provenance.
 
+Compaction toggles update both the live core policy and session-level automatic
+compaction. The selected value survives rebuilding the conversation session
+within the same runtime, including changes made before that session is created.
+Startup compaction options are copied into runtime-owned state.
+
+## Prompt discovery precedence
+
+Prompt names use last-wins precedence. Global defaults load before project
+ancestors, and nearer project directories override parents. At each level,
+`.logician/prompts` overrides the plain `prompts` directory. When the global
+prompt directory also appears as a project ancestor, it is listed once at its
+local precedence position. Skill and rule directory ordering is independent.
+Project prompt discovery still requires project trust.
+
+Prompt and skill templates can include `$ARGUMENTS`. Each placeholder receives
+the trimmed invocation arguments literally, preserving dollar sequences such as
+`$&` and `$$`. Expansion leaves the stored template unchanged for later calls.
+
+## Auto and guard preferences
+
+Minimal mode disables embedded guard policies without erasing individual guard
+preferences. Switching back to Auto makes those preferences relevant again.
+
+In Auto, the Guards setting determines duplicate-call and failure-loop behavior:
+
+| Guards setting | Duplicate-call guard | Failure-loop guard |
+| --- | --- | --- |
+| Auto | Individual preference; enabled by default | Individual preference; disabled by default |
+| On | Enabled regardless of individual preference | Enabled regardless of individual preference |
+| Off | Disabled | Disabled |
+
+Runtime settings patches may use `guardMode` or the legacy `guardsEnabled`
+boolean. If both are supplied, `on/true` and `off/false` are accepted; conflicting
+values are rejected before any part of the patch is applied. Auto requires the
+legacy flag to be omitted or undefined.
+
+The individual settings describe saved preferences, not an assurance that the
+policy is active in Minimal mode. Auto and guard settings apply to subsequent
+submitted turns; they do not alter the policy of a turn already running.
+
+Steering-interruption changes update the runtime-owned configuration as well as
+an existing session. They can be set before the first session is created and
+remain in the configuration used to construct replacement sessions.
+
 ## Question cancellation
 
 The `ask` tool forwards its execution signal to the question handler. Cancelling
@@ -40,6 +84,35 @@ legacy callbacks that ignore cancellation. Overlapping requests with the same
 tool-call ID are denied rather than replacing an active approval.
 
 ## Todo policy
+
+Todo results carry an explicit success or failure status. Successful views and
+summaries containing failure-related task labels or notes do not trigger Auto
+recovery merely because of that wording.
+
+Rejected todo operations produce tool errors and do not reset progress-reminder
+budgets. Auto inference recovery uses explicit tool outcome flags when supplied,
+including explicit success, and falls back to legacy failure text only when
+status is omitted. Cache hits retain this distinction. Outcome metadata remains
+internal to conversation state and is not sent as an extra provider field.
+
+Task reminder budgets reset for each prompt. During a tool loop, 12 successful
+mutations without a task touch can schedule a progress reminder; another nudge
+requires 12 fresh mutations, with at most two per prompt. Completion reminders
+wait for material task progress before repeating and are capped at three per
+prompt. Annotation-only edits do not count as task progress for that repetition.
+
+The todo tool accepts task `details` and append-only `note` fields with `start`,
+`done`, `block`, `unblock`, or `update`. The `update` operation changes annotations
+without changing status; empty details clears context. Each field is limited to
+4,000 characters, with up to 100 nonempty notes per task. Task views show notes.
+Invalid annotations reject the entire operation without changing task state.
+
+Each runtime owns its default todo state. Its tool, progress notifications, and
+read-only policy ledger use the same live store. Selecting a different conversation
+or resetting clears that runtime's tasks; selecting the same conversation preserves
+them. These task lists are ephemeral and are not restored when returning to an
+older conversation. Explicitly supplied custom tools retain their caller's state
+ownership.
 
 `"todoEnabled": false` omits the todo tool and its eager requirement. CLI settings
 default to disabled. With `"todoEnabled": true`, todo policy can request an initial
@@ -135,6 +208,9 @@ The worker starts lazily on the first provider request and exits with Logician.
 Only outbound `messages` are transformed; stored session history remains
 unchanged. `failOpen` defaults to `true`, returning the original messages if
 the worker is unavailable, rejects a request, or exceeds `timeoutMs`.
+Legroom and Memoriam SDK `timeoutMs` values must be integers from 1 to
+2,147,483,647 milliseconds; the default is 30,000 ms. Config loading ignores
+values outside that contract, and direct SDK construction rejects them.
 
 ## Environment variables
 

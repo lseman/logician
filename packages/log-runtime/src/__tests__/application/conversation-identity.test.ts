@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { AgentConfig } from "@logician/log-core";
-import { ConversationIdentity } from "../../application/services/conversation-identity.ts";
+import { ConversationIdentity } from "../../application/conversation/conversation-identity.ts";
 
 describe("ConversationIdentity", () => {
 	test("changes every session-aware adapter through one interface", () => {

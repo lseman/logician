@@ -99,6 +99,29 @@ resource ownership when those responsibilities vary independently. The hub uses
 `features/hub/hub-tool.ts` dispatches requests, and
 `features/hub/process-manager.ts` owns named processes and their lifecycle.
 
+Delegation keeps Markdown discovery and built-in agent definitions in
+`features/delegation/agent-catalog.ts`, and FIFO spawn admission/cancellation in
+`features/delegation/concurrency-limiter.ts`. Tool factories and child execution
+composition remain in `features/delegation/definitions.ts`, which re-exports the
+catalog and limiter for existing callers. Discovery-only callers import the
+catalog directly. Each catalog load owns its built-in definition objects, tool
+allowlists, and per-tool budget maps; changing one loaded catalog cannot mutate
+another through shared built-ins. A granted spawn slot is rechecked for cancellation before
+entering the callback and always released, including on callback failure.
+
+Eval separates bounded UTF-8/JSON-line framing and response validation in
+`features/eval/kernel-protocol.ts` from process lifecycle in
+`features/eval/kernel-manager.ts`. Embedded Python/JavaScript protocol loops,
+managed capture, and language helpers live in `features/eval/kernel-scripts.ts`. Transport failures terminate the kernel
+and await closure before rejecting pending evaluations. Single eval and workpool
+share argument validation and timer bounds through `features/eval/eval-request.ts`;
+tool adapters preserve failure state in structured tool results. Shared FIFO
+admission, bounded waiting, cancellation, deadlines and drain-on-close live in
+`features/eval/evaluation-admission.ts`, used by both language managers. The runtime owns the stable tool-facing kernel
+interface through `application/conversation/session-kernels.ts`; conversation changes
+close the old manager and gate new evaluations on cleanup instead of leaking
+interpreter state or invalidating held tool references.
+
 ## Documentation source references
 
 

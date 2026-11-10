@@ -12,6 +12,7 @@ import {
 	ensureInsideCwd,
 	resolveReadPath,
 } from "../../utilities/path-utils.ts";
+import type { ReadSnapshot } from "../../utilities/read-tracker.ts";
 import {
 	type ContainerSelectorMatch,
 	detectArchiveSelector,
@@ -39,7 +40,13 @@ import {
  * SQL row (write, not edit, is the only mutation path for either).
  */
 export type ReadResource =
-	| { kind: "file"; resource: InternalResource; path: string; hash: string }
+	| {
+			kind: "file";
+			resource: InternalResource;
+			path: string;
+			hash: string;
+			snapshot: ReadSnapshot;
+	  }
 	| { kind: "container"; resource: InternalResource; path: string }
 	| { kind: "resource"; resource: InternalResource };
 
@@ -187,7 +194,16 @@ export async function readResource(
 	}
 	if (!stat.isFile())
 		throw new Error(`Path is not a regular file: ${resolved}`);
-	const buffer = fs.readFileSync(resolved);
+	const buffer = await fs.promises.readFile(resolved, { signal: ctx.signal });
+	ctx.signal?.throwIfAborted();
+	const observed = await fs.promises.stat(resolved);
+	if (
+		observed.mtimeMs !== stat.mtimeMs ||
+		observed.size !== stat.size ||
+		observed.ino !== stat.ino ||
+		observed.dev !== stat.dev
+	)
+		throw new Error(`File changed while reading: ${resolved}. Read it again.`);
 	if (buffer.subarray(0, 8192).includes(0)) {
 		throw new Error(
 			`${resolved} appears to be a binary file (${formatSize(stat.size)}). Use bash tools (file, xxd, strings) to inspect it.`,
@@ -204,9 +220,11 @@ export async function readResource(
 	// shown here must be the one that store just assigned, not a separately
 	// computed hash that happens to look similar.
 	const store = await getNativeEditStore();
+	ctx.signal?.throwIfAborted();
 	const hash = store.recordSnapshot(resolved, rawContent);
 	return {
 		kind: "file",
+		snapshot: { mtimeMs: observed.mtimeMs, size: observed.size },
 		path: resolved,
 		hash,
 		resource: {

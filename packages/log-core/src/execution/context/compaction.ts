@@ -4,6 +4,7 @@ import {
 } from "@logician/log-compaction/engine";
 import type { CompactableMessage, Message } from "../../contracts/messages.ts";
 import type { AgentLoopConfig } from "../config.ts";
+import { runCancellableHook } from "../hooks.ts";
 
 /** Hosts can own compaction; direct kernel callers still receive native hooks. */
 export async function compactLoopContext(
@@ -11,13 +12,30 @@ export async function compactLoopContext(
 	messages: CompactableMessage[],
 	options: Parameters<typeof compactToFit>[1],
 ): ReturnType<typeof compactToFit> {
-	if (config.compactContext) return config.compactContext(messages, options);
 	const tokensBefore = estimateCompactionTokens(messages);
-	const before = await config.hooks?.beforeCompact?.(
-		{ messages: messages as Message[], tokensBefore, reason: "auto" },
-		config.signal,
-	);
-	if (before?.cancel)
+	const unchanged = {
+		messages,
+		tokensBefore,
+		tokensAfter: tokensBefore,
+		changed: false,
+	};
+	if (config.compactContext) {
+		const result = await runCancellableHook(
+			"host context compaction",
+			config.signal,
+			signal => config.compactContext?.(messages, options, signal),
+		);
+		return result ?? unchanged;
+	}
+	const before = config.hooks?.beforeCompact
+		? await runCancellableHook("before compact", config.signal, hookSignal =>
+				config.hooks?.beforeCompact?.(
+					{ messages: messages as Message[], tokensBefore, reason: "auto" },
+					hookSignal,
+				),
+			)
+		: undefined;
+	if (config.signal?.aborted || before?.cancel)
 		return {
 			messages,
 			tokensBefore,

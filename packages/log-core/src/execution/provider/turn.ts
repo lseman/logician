@@ -21,6 +21,7 @@ import type {
 } from "../../contracts/messages.ts";
 import type { OutputGuard } from "../../guards/output-guard.ts";
 import { filterProviderReplayMessages } from "../../guards/refusal-detection.ts";
+import { CancellationScope } from "../../lifecycle/cancellation-scope.ts";
 import type { InterventionInput } from "../../policy/intervention-controller.ts";
 import type { LLMBackend } from "../../providers/backend.ts";
 import { convertToChatFormat } from "../../providers/messages.ts";
@@ -35,6 +36,7 @@ import {
 	PrefixStabilityTracker,
 } from "../context/prefix-stability.ts";
 import { EventDelivery } from "../events/delivery.ts";
+import { runCancellableHook } from "../hooks.ts";
 import { applyHeaderPatch, withSystemPrompt } from "../messages.ts";
 import { selectAdaptiveMode } from "../policy/adaptive-mode.ts";
 import { buildProviderRequestOptions } from "./options.ts";
@@ -131,8 +133,28 @@ export async function requestAssistantTurn(
 	// prefix-stability digest below.
 	const toolDefinitions = input.registry.toToolDefinitions();
 
+	const cancelledOutcome = async (): Promise<ProviderTurnResult> => {
+		const steeringInterrupt = input.isSteeringInterrupt(config.signal);
+		if (!steeringInterrupt)
+			await input.emit({ type: "error", message: "Operation aborted" });
+		return {
+			kind: "finish",
+			outcome: {
+				status: "cancelled",
+				summary: steeringInterrupt
+					? input.steeringInterruptSummary
+					: "Operation aborted",
+				source: "runtime",
+			},
+		};
+	};
+
 	while (true) {
-		const providerEvents = new EventDelivery(input.emit);
+		if (config.signal?.aborted) return cancelledOutcome();
+		const deliveryAbort = new AbortController();
+		const providerEvents = new EventDelivery(input.emit, error =>
+			deliveryAbort.abort(error),
+		);
 		const llmMessages = input.convertToLlm(
 			(presentationMessages ?? messages) as AgentMessage[],
 		);
@@ -160,15 +182,22 @@ export async function requestAssistantTurn(
 		const ttsrSignal = ttsr?.signal;
 
 		{
-			const result = await config.hooks?.beforeProviderRequest?.(
-				{
-					model: config.model ?? "",
-					sessionId: config.hookSessionId ?? "",
-					iteration: input.iteration,
-					streamOptions: config.streamOptions ?? {},
-				},
-				config.signal,
-			);
+			const result = config.hooks?.beforeProviderRequest
+				? await runCancellableHook(
+						"before provider request",
+						config.signal,
+						hookSignal =>
+							config.hooks?.beforeProviderRequest?.(
+								{
+									model: config.model ?? "",
+									sessionId: config.hookSessionId ?? "",
+									iteration: input.iteration,
+									streamOptions: config.streamOptions ?? {},
+								},
+								hookSignal,
+							),
+					)
+				: undefined;
 			if (result?.headers !== undefined) {
 				requestHeaders = applyHeaderPatch(requestHeaders, result.headers);
 			}
@@ -179,6 +208,8 @@ export async function requestAssistantTurn(
 				requestCacheRetention = result.cacheRetention;
 			if (result?.metadata !== undefined) requestMetadata = result.metadata;
 		}
+
+		if (config.signal?.aborted) return cancelledOutcome();
 
 		// Payload hook must receive the backend's transport-ready payload.
 		// Building a parallel camelCase payload here used to replace fields
@@ -230,15 +261,27 @@ export async function requestAssistantTurn(
 				payloadHook: config.hooks?.beforeProviderPayload,
 			});
 			requestOptions.toolChoice = input.toolChoice;
+			const scope = new CancellationScope({
+				operation: "provider request",
+				parent: requestOptions.signal
+					? AbortSignal.any([requestOptions.signal, deliveryAbort.signal])
+					: deliveryAbort.signal,
+			});
+			let streamOpen = true;
+			requestOptions.signal = scope.signal;
 			requestOptions.callbacks = buildStreamingCallbacks(
 				input.turnId,
 				providerEvents.push,
-				ttsr ? { ttsr } : undefined,
+				{ ttsr, isActive: () => streamOpen && !scope.signal.aborted },
 			);
-			const response = await config.backend.generate(
-				chatMessages,
-				requestOptions,
-			);
+			let response: Awaited<ReturnType<LLMBackend["generate"]>>;
+			try {
+				response = await scope.run(() =>
+					config.backend.generate(chatMessages, requestOptions),
+				);
+			} finally {
+				streamOpen = false;
+			}
 			await providerEvents.drain();
 			if (activeRetryAttempt > 0) {
 				await input.emit({
@@ -298,22 +341,7 @@ export async function requestAssistantTurn(
 			const cancelled =
 				config.signal?.aborted ||
 				(llmError instanceof Error && llmError.name === "AbortError");
-			if (cancelled) {
-				const steeringInterrupt = input.isSteeringInterrupt(config.signal);
-				if (!steeringInterrupt) {
-					await input.emit({ type: "error", message: "Operation aborted" });
-				}
-				return {
-					kind: "finish",
-					outcome: {
-						status: "cancelled",
-						summary: steeringInterrupt
-							? input.steeringInterruptSummary
-							: "Operation aborted",
-						source: "runtime",
-					},
-				};
-			}
+			if (cancelled) return cancelledOutcome();
 
 			const guardResult = input.outputGuard?.handleError(llmError);
 
@@ -371,6 +399,7 @@ export async function requestAssistantTurn(
 							: undefined,
 					},
 				);
+				if (config.signal?.aborted) return cancelledOutcome();
 				if (!compacted.changed) {
 					await input.emit({
 						type: "agent_retry_end",

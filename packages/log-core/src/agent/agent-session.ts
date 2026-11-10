@@ -300,10 +300,10 @@ export class AgentSession {
 				cwd: this.cwd || "",
 			}),
 			extensionRunner: () => this._extensionRunner,
-			beforeCompact: context => this.emitPreCompact(context),
-			afterCompact: completion =>
+			beforeCompact: (context, signal) => this.emitPreCompact(context, signal),
+			afterCompact: (completion, signal) =>
 				completion.changed
-					? this.emitPostCompact(completion.reason, completion.summary)
+					? this.emitPostCompact(completion.reason, completion.summary, signal)
 					: Promise.resolve(),
 			persistCompaction: (
 				summary,
@@ -324,7 +324,12 @@ export class AgentSession {
 					this.config.model,
 					this.config.contextWindowTokens,
 				),
-			emit: event => this.emitToSubscribers(event),
+			emit: event => {
+				this.emitToSubscribers(event);
+				// Start-only records remain observable without claiming completion in clients.
+				if (event.tokensBefore !== undefined && event.tokensAfter !== undefined)
+					this.config.onEvent?.(event);
+			},
 		});
 	}
 
@@ -586,8 +591,8 @@ export class AgentSession {
 				...snapshot.config,
 				...this.durableExecutionConfig(),
 				backend: this.backend,
-				compactContext: (messages, options) =>
-					this.compactor.compactDuringRun(messages, options),
+				compactContext: (messages, options, signal) =>
+					this.compactor.compactDuringRun(messages, options, signal),
 				signal: snapshot.signal,
 				maxIterations: this.maxIterations,
 				outputGuard: this.outputGuard,
@@ -759,8 +764,8 @@ export class AgentSession {
 			emit: event => this.emitToSubscribers(event),
 			drainHooks: () => this.drainHooks(),
 			getCompactionSettings: () => this.compactor.currentSettings,
-			compactContext: (messages, options) =>
-				this.compactor.compactDuringRun(messages, options),
+			compactContext: (messages, options, signal) =>
+				this.compactor.compactDuringRun(messages, options, signal),
 		};
 	}
 
@@ -1037,6 +1042,7 @@ export class AgentSession {
 
 	private async emitPreCompact(
 		ctx?: BeforeCompactContext,
+		signal?: AbortSignal,
 	): Promise<BeforeCompactResult | undefined> {
 		return emitPreCompactHelper(
 			this._hooksEnabled,
@@ -1044,12 +1050,14 @@ export class AgentSession {
 			this.config.hooks?.beforeCompact,
 			ctx,
 			this.pluginLifecycle,
+			signal,
 		);
 	}
 
 	private async emitPostCompact(
 		reason?: "auto" | "manual",
 		summary?: string,
+		signal?: AbortSignal,
 	): Promise<void> {
 		await emitPostCompactHelper(
 			this._hooksEnabled,
@@ -1057,6 +1065,7 @@ export class AgentSession {
 			this.pluginLifecycle,
 			reason,
 			summary,
+			signal,
 		);
 	}
 
@@ -1086,6 +1095,7 @@ export class AgentSession {
 	}
 
 	clearHistory(): void {
+		this.assertIdle("clearHistory");
 		this.emitSessionEnd("reset").catch(() => {});
 		this.session.clearHistory();
 		this.emitSessionStart("clear").catch(() => {});

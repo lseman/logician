@@ -5,7 +5,7 @@
 
 import { realpathSync, statSync } from "node:fs";
 
-interface ReadSnapshot {
+export interface ReadSnapshot {
 	mtimeMs: number;
 	size: number;
 }
@@ -21,9 +21,12 @@ function keyFor(absolutePath: string): string {
 }
 
 /** Record that the model just read this file at its current mtime. */
-export function recordRead(absolutePath: string): void {
+export function recordRead(
+	absolutePath: string,
+	observed?: ReadSnapshot,
+): void {
 	try {
-		const info = statSync(absolutePath);
+		const info = observed ?? statSync(absolutePath);
 		lastReadSnapshot.set(keyFor(absolutePath), {
 			mtimeMs: info.mtimeMs,
 			size: info.size,

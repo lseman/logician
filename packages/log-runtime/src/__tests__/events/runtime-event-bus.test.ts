@@ -4,6 +4,34 @@ import {
 	type RuntimeEventReplayGap,
 } from "../../events/runtime-event-bus.ts";
 
+test("async subscriber rejection is isolated during replay and live notifications", async () => {
+	const bus = new RuntimeEventBus();
+	bus.emit({ type: "phase", state: "ready" });
+	const failing: number[] = [];
+	const healthy: number[] = [];
+	bus.subscribe(
+		async notification => {
+			failing.push(notification.sequence);
+			await Promise.resolve();
+			throw new Error("expected async observer failure");
+		},
+		{ replay: true },
+	);
+	bus.subscribe(
+		notification => {
+			healthy.push(notification.sequence);
+		},
+		{ replay: true },
+	);
+	bus.emit({ type: "phase", state: "thinking" });
+	expect(healthy).toEqual([1, 2]);
+	await Bun.sleep(0);
+	bus.emit({ type: "phase", state: "ready" });
+	await Bun.sleep(0);
+	expect(failing).toEqual([1, 2, 3]);
+	expect(healthy).toEqual([1, 2, 3]);
+});
+
 describe("RuntimeEventBus replay", () => {
 	test("nested emissions preserve sequence order for all clients", () => {
 		const bus = new RuntimeEventBus();

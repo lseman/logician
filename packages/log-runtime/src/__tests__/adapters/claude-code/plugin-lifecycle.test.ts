@@ -4,7 +4,7 @@ import type { PluginCommandResult } from "../../../adapters/claude-code/runtime.
 import {
 	PluginLifecycle,
 	type PluginResourceHost,
-} from "../../../application/services/plugin-lifecycle.ts";
+} from "../../../application/lifecycle/plugin-lifecycle.ts";
 
 class FakePluginResources implements PluginResourceHost {
 	mcpContext = "<mcp-status>connected</mcp-status>";

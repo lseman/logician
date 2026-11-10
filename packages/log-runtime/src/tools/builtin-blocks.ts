@@ -8,16 +8,18 @@ import type {
 	Tool,
 } from "@logician/log-core";
 import { ask } from "../features/ask/index.ts";
+import { createSubagentConcurrencyLimiter } from "../features/delegation/concurrency-limiter.ts";
 import {
 	createSpawnAgentsTool,
 	createSpawnAgentTool,
-	createSubagentConcurrencyLimiter,
 	type SpawnAgentDeps,
 } from "../features/delegation/definitions.ts";
 import { rag_tools } from "../features/rag/index.ts";
-import { todo_tool } from "../features/tasks/todo.ts";
+import { TaskStore } from "../features/tasks/state.ts";
+import { createTodoTool } from "../features/tasks/todo.ts";
 
 interface BuiltinToolsOptions {
+	taskStore?: TaskStore | undefined;
 	todoEnabled?: boolean;
 }
 
@@ -25,7 +27,7 @@ export interface SubagentToolDeps {
 	config: () => AgentConfig;
 	backend: LLMBackend;
 	cwd: string;
-	agents: () => import("../features/delegation/definitions.ts").AgentDefinition[];
+	agents: () => import("../features/delegation/agent-catalog.ts").AgentDefinition[];
 	emit: (event: AgentEvent) => void;
 	/** Max concurrent subagent executions (default: 4). */
 	maxParallelAgents?: number;
@@ -34,7 +36,8 @@ export interface SubagentToolDeps {
 /** Get all built-in tools as an array. */
 export function getBuiltInTools(opts: BuiltinToolsOptions = {}): Tool[] {
 	const tools: Tool[] = [];
-	if (opts.todoEnabled !== false) tools.push(todo_tool);
+	if (opts.todoEnabled !== false)
+		tools.push(createTodoTool(opts.taskStore ?? new TaskStore()));
 	tools.push(ask, ...rag_tools);
 	return tools;
 }

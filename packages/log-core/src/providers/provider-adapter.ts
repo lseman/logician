@@ -32,12 +32,18 @@ export interface ProviderAdapter {
 	buildPayload(context: ProviderRequestContext): Record<string, unknown>;
 }
 
+/** Host roots and versioned API roots share one normalized chat endpoint. */
+export function chatCompletionsEndpoint(baseUrl: string): string {
+	const root = baseUrl.replace(/\/+$/, "");
+	return `${root}${root.endsWith("/v1") ? "" : "/v1"}/chat/completions`;
+}
+
 export class OpenAIChatCompletionsAdapter implements ProviderAdapter {
 	readonly id = "openai-chat-completions";
 	readonly streamProtocol = "openai-chat-sse" as const;
 
 	endpoint(baseUrl: string): string {
-		return `${baseUrl}/v1/chat/completions`;
+		return chatCompletionsEndpoint(baseUrl);
 	}
 
 	buildPayload(context: ProviderRequestContext): Record<string, unknown> {

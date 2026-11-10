@@ -12,6 +12,24 @@ import {
 	type SettingTab,
 } from "../../configuration/settings-schema.ts";
 
+test("SDK deadline config follows the worker timer range", () => {
+	for (const key of ["legroom", "memoriam"] as const) {
+		for (const timeoutMs of [0, -1, 0.5, NaN, Infinity, 2_147_483_648]) {
+			const warnings: string[] = [];
+			const config = validateConfig({ [key]: { timeoutMs } }, warnings);
+			expect(config[key]?.timeoutMs).toBeUndefined();
+			if (Number.isFinite(timeoutMs))
+				expect(warnings.length).toBeGreaterThan(0);
+		}
+		for (const timeoutMs of [1, 2_147_483_647]) {
+			const warnings: string[] = [];
+			const config = validateConfig({ [key]: { timeoutMs } }, warnings);
+			expect(config[key]?.timeoutMs).toBe(timeoutMs);
+			expect(warnings).toEqual([]);
+		}
+	}
+});
+
 // ── Registry integrity ────────────────────────────────────────────────────
 
 describe("settings schema registry", () => {

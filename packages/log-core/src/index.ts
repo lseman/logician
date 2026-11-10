@@ -1,6 +1,5 @@
 /** Public contracts required to embed and extend the agent loop. */
 
-// ── Context compaction ──────────────────────────────────────────────────────
 export {
 	type CompactionMode,
 	type CompactionSettings,
@@ -115,6 +114,8 @@ export {
 	CancellationScope,
 	type CancellationScopeOptions,
 } from "./lifecycle/cancellation-scope.ts";
+// ── Context compaction ──────────────────────────────────────────────────────
+export { notifyObserver } from "./lifecycle/observers.ts";
 export {
 	type CustomSessionEntry,
 	type SessionEntry,
@@ -154,6 +155,7 @@ export {
 	estimateTokensHeuristic,
 } from "./providers/messages.ts";
 export {
+	chatCompletionsEndpoint,
 	OpenAIChatCompletionsAdapter,
 	type ProviderAdapter,
 	type ProviderRequestContext,

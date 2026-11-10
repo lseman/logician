@@ -43,7 +43,10 @@ export async function executeToolCalls(
 	});
 	ctx.turn.batch = batch;
 	for (const toolResult of batch.messages) {
-		if (isToolFailureResult(String(toolResult.content ?? ""))) {
+		if (
+			toolResult.isError ??
+			isToolFailureResult(String(toolResult.content ?? ""))
+		) {
 			ctx.toolFailures++;
 		}
 		ctx.messages.push(toolResult);

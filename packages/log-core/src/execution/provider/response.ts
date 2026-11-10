@@ -33,6 +33,7 @@ import {
 } from "../../providers/text-tool-calls.ts";
 import type { ToolRegistry } from "../../tools/registry.ts";
 import type { AgentLoopConfig } from "../config.ts";
+import { runCancellableHook } from "../hooks.ts";
 import { stopReasonFor } from "../messages.ts";
 
 export interface ProcessResponseResult {
@@ -124,17 +125,32 @@ export async function processProviderResponse(
 	const stopReason = stopReasonFor(rawStopReason, toolCalls);
 
 	// afterProviderResponse hook
-	await config.hooks?.afterProviderResponse?.(
-		{
-			model: config.model ?? "",
-			content: assistantContent,
-			toolCallCount: toolCalls.length,
-			stopReason,
-			usageTokens: response?.usage?.totalTokens,
-			iteration,
-		},
-		config.signal,
-	);
+	if (config.hooks?.afterProviderResponse)
+		await runCancellableHook(
+			"after provider response",
+			config.signal,
+			hookSignal =>
+				config.hooks?.afterProviderResponse?.(
+					{
+						model: config.model ?? "",
+						content: assistantContent,
+						toolCallCount: toolCalls.length,
+						stopReason,
+						usageTokens: response?.usage?.totalTokens,
+						iteration,
+					},
+					hookSignal,
+				),
+		);
+	if (config.signal?.aborted)
+		return {
+			success: false,
+			toolCalls: [],
+			stopReason: "error",
+			assistant: { role: "assistant", content: "" },
+			performedToolWork: false,
+			errorMessage: "Operation aborted",
+		};
 
 	// Output guard: check for empty/degenerate responses
 	if (outputGuard) {

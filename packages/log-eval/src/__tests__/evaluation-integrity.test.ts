@@ -62,6 +62,40 @@ function fixture() {
 	};
 }
 
+test("manifest deadlines share the process timer range for agents, graders, and limits", () => {
+	const f = fixture();
+	try {
+		for (const timeoutMs of [0, -1, 0.5, NaN, Infinity, 2_147_483_648]) {
+			for (const task of [
+				{ ...f.task, agent: { ...f.task.agent, timeoutMs } },
+				{ ...f.task, limits: { wallTimeMs: timeoutMs } },
+				{
+					...f.task,
+					graders: [
+						{ id: "check", type: "command", command: "true", timeoutMs },
+					],
+				},
+			])
+				expect(() => validateTask(task)).toThrow(
+					"integer from 1 to 2147483647 ms",
+				);
+		}
+		for (const timeoutMs of [1, 2_147_483_647])
+			expect(() =>
+				validateTask({
+					...f.task,
+					agent: { ...f.task.agent, timeoutMs },
+					limits: { wallTimeMs: timeoutMs },
+					graders: [
+						{ id: "check", type: "command", command: "true", timeoutMs },
+					],
+				}),
+			).not.toThrow();
+	} finally {
+		f.clean();
+	}
+});
+
 test("workspace provisioning never reuses/deletes a previous trial or mutates its source", () => {
 	const f = fixture();
 	try {

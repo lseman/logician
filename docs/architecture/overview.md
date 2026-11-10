@@ -97,7 +97,8 @@ top-level folders:
 
 ```text
 application/   AgentRuntime facade (agent-runtime.ts), session runner, TTSR coordinator,
-               application services (services/) and runtime support (support/)
+               concern groups (commands/, configuration/, conversation/, goals/,
+               lifecycle/, events/, delegation/, tasks/, rules/) and support/
 features/  one folder per optional capability (see below)
 tools/         the built-in tool set; builtin-blocks.ts assembles tools from capabilities
 resources/     internal-URL router and protocols (cfg://, rule://, skill://, memory://, ssh://, …)
@@ -116,7 +117,7 @@ Capabilities under `features/`:
 - `reasoning/` — ToT, SSR, Reflexion, Best-of-N, Self-Consistency, Auto-CoT,
   In-Context CoT, GoT, plus a shared base and registry
 - `delegation/` — subagent spawning and definitions
-- `tasks/` — todo/task tracking
+- `tasks/` — runtime-owned phased todo state and tool adapters
 - `ask/` — structured mid-turn prompts back to the user
 - `rag/` — retrieval-backed tools (backed by `@logician/log-rag`)
 - `eoh/` — the `/eoh` controller for `@logician/log-eoh`
@@ -136,12 +137,40 @@ AgentRuntime (compatibility facade)
 ├── CommandDispatcher                     slash, skill, and prompt routing
 ├── PluginLifecycle                       startup, resources, hooks, shutdown
 ├── RuntimeConfiguration + RuntimeActivity settings and observable run state
+├── RuntimeWork + RuntimeLifecycle         busy state, cancellation, shutdown
 └── ToolRouter + capability gateways      product capability adapters
 ```
+
+Configuration owners live together under `application/configuration/`:
+`packages/log-runtime/src/application/configuration/model-selector.ts` owns model
+selection, and `packages/log-runtime/src/application/configuration/settings-gateway.ts`
+normalizes settings mutations and projects their client view beside RuntimeConfiguration
+and settings-patch parsing. Delegation's concrete subagent adapter lives at
+`packages/log-runtime/src/application/delegation/subagent-coordinator.ts`, beside
+AgentCoordinator. The generic support directory is not the home for these owners.
 
 These seams keep orchestration policy out of the presentation layer and avoid
 making the facade the owner of every subsystem. Tests exercise each module
 through the same interface used by `AgentRuntime`.
+
+`packages/log-runtime/src/application/lifecycle/runtime-work.ts` owns worker
+membership for busy checks, cancellation, and shutdown admission. Cancellation
+starts every adapter and drains all results, retaining every failure. Shutdown
+closes all admissions synchronously, shares a single stop promise, and still
+runs ordered lifecycle cleanup if an admission closer fails. Goal evaluation is
+active work for conversation-switch admission.
+
+
+`packages/log-runtime/src/application/tasks/runtime-tasks.ts` owns native task
+state, the live ledger, policy synchronization, progress projection, and observer
+lifetime. The facade supplies host callbacks and delegates hooks, clear, and close.
+Task policy snapshots copy task objects so progress observers cannot mutate policy
+through their event data.
+
+Goal policy text and checkpoint rendering live in
+`packages/log-runtime/src/features/commands/goal-prompts.ts`. The goal controller
+uses the same objective/checkpoint format for initial work, resume, and continuation;
+findings remain bounded data instead of becoming new instructions.
 
 ### Source navigation
 
@@ -150,7 +179,7 @@ The source layout separates coordination from execution and storage:
 | Package | Main responsibilities |
 | --- | --- |
 | `log-core` | `agent/` owns interactive sessions; `execution/phases/` runs turns; `execution/provider/` handles model responses; `persistence/` stores conversations. |
-| `log-runtime` | `application/services/` composes the product; `features/` contains optional capabilities; Claude hooks, plugin files, and validation live under separate adapter folders. |
+| `log-runtime` | `application/` groups command, configuration, conversation, goal, lifecycle, event, task, rule, and delegation composition; `features/` contains optional capabilities; Claude hooks, plugin files, and validation live under separate adapter folders. |
 | `log-tui` | `cli/` isolates bootstrap, trust prompting, and lazily loaded commands; `application/controllers/`, `application/sessions/`, and `application/goals/` coordinate the UI; terminal image and input protocols have separate folders. |
 | `log-compaction` | `engine/` separates token estimates, cuts, summaries, trimming, and compaction; `context/` handles serialization and checkpoints. |
 | `log-snapcompact` | `text/`, `rendering/`, and `archive/` separate text preparation, PNG generation, and archive layout. |
@@ -194,6 +223,16 @@ Measured experiment loops and independently graded coding-task trials. Agent
 evaluation treats repository state and executable checks as authoritative; an
 agent's own completion claim is retained only as diagnostic evidence.
 
+Task ownership is explicit: `packages/log-runtime/src/features/tasks/state.ts`
+owns atomic mutations and observer snapshots;
+`packages/log-runtime/src/features/tasks/operations.ts` validates commands and
+resolves phase/task selection; `packages/log-runtime/src/features/tasks/format.ts`
+owns text and Markdown conversion; `packages/log-runtime/src/features/tasks/todo.ts`
+binds them to the tool schema and read-only policy ledger. The runtime injects
+its own store. Explicit phase selection is honored, and repeated labels require
+a phase when the selection would otherwise be ambiguous.
+
+
 ## Data flow
 
 ```mermaid
@@ -220,3 +259,30 @@ startup, ordered initialization, request IDs, timers, pending requests, and
 shutdown. Responses, timeouts, write failures, and process termination settle
 requests through one removal operation. Pending requests belong to a process
 generation, so a late event from an old process cannot affect its replacement.
+A request timeout retires the process generation and rejects its remaining
+pending requests, preventing later work from queuing behind a blocked serial
+SDK. A subsequent request starts a new process and repeats initialization;
+timed-out operations are not automatically replayed.
+Disposal is idempotent. Retired child processes receive SIGTERM followed by
+SIGKILL after a two-second grace period if still running; child closure clears
+the escalation timer. This targets the worker child, not arbitrary descendants,
+and the synchronous close interface does not await process exit.
+
+Context inspection and runtime status share measureInspectionTokens in
+`packages/log-runtime/src/context/context-inspector.ts`. It measures the current
+rendered system prompt once, excluding stale embedded system messages, alongside
+conversation and tool definitions. Source-map conversation rows exclude system
+messages. This remains synchronous heuristic inspection, not an exact provider
+token count or a view of request-time memory injection.
+
+Runtime skill and prompt discovery lives under application/resources:
+`packages/log-runtime/src/application/resources/resource-catalog.ts` owns
+asynchronous snapshots and reset guards, while
+`packages/log-runtime/src/application/resources/resource-directories.ts` owns
+resource search paths. Optional plugin-listing or command-discovery failures emit
+a warning and leave local skill discovery available. Reload retries plugin
+integration; local skill-loader failures still propagate for retry.
+
+For protocol and execution details, use [Provider Requests](./providers.md) and
+[Evaluation Kernels](./evaluation-kernels.md). [Durability & Recovery](./run-kernel.md)
+focuses on retained conversation/file state and shutdown ownership.

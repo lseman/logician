@@ -25,6 +25,7 @@ import { TtsrCoordinator } from "../rules/ttsr-coordinator.ts";
 import { ToolResultCache } from "../tools/tool-result-cache.ts";
 import type { AgentLoopConfig } from "./config.ts";
 import { AppendOnlyContextManager } from "./context/append-only-context.ts";
+import { runCancellableHook } from "./hooks.ts";
 import { emitMessagePair, withSystemPrompt } from "./messages.ts";
 import {
 	checkRunAbort,
@@ -164,16 +165,21 @@ async function runAgentLoopInternal(
 	ctx.pendingMessages = ctx.config.signal?.aborted
 		? []
 		: await drainSteering(ctx);
-	const beforeAgentStartResult = ctx.config.signal?.aborted
-		? undefined
-		: await ctx.config.hooks?.beforeAgentStart?.(
-				{
-					prompt: prompts.map(p => p.content).join("\n"),
-					systemPrompt: context.systemPrompt ?? "",
-					messages: ctx.messages as AgentMessage[],
-				},
+	const beforeAgentStartResult = ctx.config.hooks?.beforeAgentStart
+		? await runCancellableHook(
+				"before agent start",
 				ctx.config.signal,
-			);
+				hookSignal =>
+					ctx.config.hooks?.beforeAgentStart?.(
+						{
+							prompt: prompts.map(p => p.content).join("\n"),
+							systemPrompt: context.systemPrompt ?? "",
+							messages: ctx.messages as AgentMessage[],
+						},
+						hookSignal,
+					),
+			)
+		: undefined;
 
 	await ctx.emit({ type: "agent_start" });
 	const promptTurnId = "turn_0";
@@ -210,6 +216,8 @@ async function runAgentLoopInternal(
 			if (inner.kind === "break") break;
 		}
 		const followUps = await drainPostTurnFollowUps(ctx);
+		const afterFollowUps = await checkRunAbort(ctx);
+		if (afterFollowUps.kind === "finish") return finishRun(ctx, afterFollowUps);
 		if (followUps === "continue") continue;
 
 		// Stop policies and the bounded verification repair are sequential,

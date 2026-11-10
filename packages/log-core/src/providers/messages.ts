@@ -246,13 +246,14 @@ export function createToolResultMessage(
 	toolCallId: string,
 	toolName: string,
 	result: string,
-	_isError: boolean = false,
+	isError?: boolean,
 	details?: Record<string, unknown>,
 ): Message {
 	return {
 		role: "tool",
 		content: result,
 		tool_call_id: toolCallId,
+		...(isError !== undefined ? { isError } : {}),
 		name: toolName,
 		...(details ? { details } : {}),
 		timestamp: Date.now(),

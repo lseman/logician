@@ -5,6 +5,9 @@ description: The external evidence and invariants guiding Logician's modern runt
 
 # Runtime Design Decisions
 
+See [Modernization Status](./modernization-status.md) for implementation evidence
+and remaining verification across the full modernization scope.
+
 Logician adopts patterns only when they strengthen a measured invariant. The
 runtime is organized around four decisions:
 

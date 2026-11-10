@@ -4,7 +4,7 @@
 // Ported from pi (packages/coding-agent/src/agent/tools/file-mutation-queue.ts).
 
 import { realpath } from "node:fs/promises";
-import { resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 const fileMutationQueues = new Map<string, Promise<void>>();
 let registrationQueue = Promise.resolve();
@@ -21,19 +21,29 @@ function isMissingPathError(error: unknown): boolean {
 
 async function getMutationQueueKey(filePath: string): Promise<string> {
 	const resolvedPath = resolve(filePath);
-	try {
-		return await realpath(resolvedPath);
-	} catch (error) {
-		if (isMissingPathError(error)) return resolvedPath;
-		throw error;
+	let ancestor = resolvedPath;
+	const missing: string[] = [];
+	for (;;) {
+		try {
+			return join(await realpath(ancestor), ...missing);
+		} catch (error) {
+			if (!isMissingPathError(error)) throw error;
+			const parent = dirname(ancestor);
+			if (parent === ancestor) return resolvedPath;
+			missing.unshift(basename(ancestor));
+			ancestor = parent;
+		}
 	}
 }
 
 export async function withFileMutationQueue<T>(
 	filePath: string,
+	signal: AbortSignal | undefined,
 	fn: () => Promise<T>,
 ): Promise<T> {
+	signal?.throwIfAborted();
 	const registration = registrationQueue.then(async () => {
+		signal?.throwIfAborted();
 		const key = await getMutationQueueKey(filePath);
 		const currentQueue = fileMutationQueues.get(key) ?? Promise.resolve();
 
@@ -54,6 +64,8 @@ export async function withFileMutationQueue<T>(
 	const { key, currentQueue, chainedQueue, releaseNext } = await registration;
 	await currentQueue;
 	try {
+		// Keep the queue slot until earlier work settles, then skip cancelled work.
+		signal?.throwIfAborted();
 		return await fn();
 	} finally {
 		releaseNext();

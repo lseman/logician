@@ -40,24 +40,85 @@ The report labels these results `scripted-harness-reliability`. Positive trials
 and negative controls are reported separately. A nine-of-nine result means nine
 expected harness behaviors matched; it is not a model capability score.
 
+## Contract-check coverage and external comparison
+
+Research refresh, 2026-11-10: the abstract of
+[Doc2Harness](https://arxiv.org/abs/2610.20344v1), submitted October 14, describes
+freezing a candidate harness and testing it with scripted models in separate
+containers. It checks model requests, disk changes, exit status, and command
+output, with positive controls to reject vacuous passes. Only the abstract was
+reviewed; its benchmark was not reproduced, and its scores do not evaluate
+Logician.
+
+A source audit of `packages/log-eval/src/smoke/suite.ts` and
+`packages/log-eval/src/smoke/scenarios.ts` maps our current coverage as follows:
+
+| Observable channel | Current smoke checks | Limit |
+| --- | --- | --- |
+| Model requests | Expected model/streaming mode, message roles/content, tool-call/result correlation, call count and selected continuation fields | Not a complete request-schema or cross-provider contract suite |
+| Workspace state | Independent fixture tests and allowed-path grading | Small development fixtures; not held-out coding quality |
+| Process result | Trial exit/timeout handling and terminal completion receipt | Does not establish behavior under every process failure |
+| Output | JSONL metadata, terminal receipt, tool accounting, verification and recovery status | Not exhaustive assertions on every command's output text |
+| Isolation | Fresh fixture workspace and scoped runtime settings | Host processes; not per-case container isolation or a frozen harness artifact |
+
+The fixture-specific validator in
+`packages/log-eval/src/smoke/request-contract.ts` contributes a requestContract
+check and requestErrors diagnostics to each scenario. It permits parallel tool
+results in either order, requires matching results for every call, and accepts
+omitted content on tool-only assistant messages. It does not validate all content
+part schemas, tool argument semantics, or arbitrary cross-provider replay rules.
+
+The refreshed local smoke run matched **9/9** expected outcomes (three positive
+trials and six controls). Its report is
+`/home/seman/.cache/logician-validation/smoke-current-d2x7Gm/smoke-report.json`; that path is a
+local artifact, not a durable published benchmark. Current runtime CI and this
+smoke run are complementary evidence. Neither supports a state-of-the-art model
+performance claim. Extending payload and isolation coverage is remaining work,
+not behavior automatically provided by this protocol.
+
 ## Goal recovery integration
 
 ```sh
 bun test packages/log-runtime/src/__tests__/application/goal-http-recovery.test.ts
 ```
 
-This isolated subprocess test uses the real configured HTTP provider adapter and
-public runtime interfaces. It writes a fixture, receives an unmet evaluation,
-interrupts an in-flight request, restores the goal in a new runtime, and resumes
-using its saved checkpoint. It checks actual tool-result evidence, filesystem
-outcomes, upstream disconnect, and the final saved objective/attempt count.
+These isolated subprocess tests use the real configured HTTP provider adapter
+and public runtime interfaces. Both write a fixture, receive an unmet evaluation,
+and interrupt an in-flight request. One cancels and flushes normally; the other
+checks the admitted attempt on disk and kills the worker with `SIGKILL`, without
+runtime cleanup or an explicit flush. A fresh process restores the crashed goal
+paused, preserves its budget and checkpoint, and resumes only on explicit request.
+Both check actual tool-result evidence, filesystem outcomes, upstream disconnect,
+and the final saved objective/attempt count. The crash case covers process death
+after attempt persistence, not power loss, interruption during an atomic rename,
+or exactly-once external tool effects.
 It makes no live-model calls and does not measure evaluator calibration or
 sustained-duration reliability.
+
+### Repeated recovery check
+
+```sh
+bun test --rerun-each 50 packages/log-runtime/src/__tests__/application/goal-http-recovery.test.ts
+```
+
+The latest 2026-11-10 run passed 100/100 cases in 19.27 seconds: 50 orderly interruption
+and disk-restore cases plus 50 fresh-process SIGKILL recovery cases. Its log is
+`/home/seman/.cache/logician-validation/goal-recovery-repeat-current.log`. Assertions
+cover admitted attempt counts, the restored checkpoint reaching the scripted
+provider, final workspace files, persisted achieved state, and blocked-request
+cancellation. The local log is `/tmp/goal-recovery-repeat.log`.
+
+This is repeated short-fixture evidence, not a sustained-duration or power-loss
+experiment, live evaluator calibration, or a general guarantee against crashes.
+The fixtures remove their temporary workspaces after each case.
+
 
 ## Sustained HTTP harness check
 
 ```sh
 bun run bench:harness-soak -- 120 250
+# Compact and recreate the runtime from disk history every 50 turns:
+bun run bench:harness-soak -- 500 20 50
 ```
 
 The optional arguments select turns (2–1000) and scripted provider delay in
@@ -66,6 +127,17 @@ uses a loopback HTTP provider, executes one evidence-producing tool per turn,
 and checks completion and idle state after each turn. It independently checks
 the resulting step journal before reporting success.
 
+An optional third argument enables compaction and disk-history restore at that
+turn interval (zero disables it). At each boundary before the final turn, the
+benchmark requests shake compaction, saves conversation history, stops the
+runtime, and recreates it. The restored conversation must exactly match the
+saved history, and the next HTTP request must contain the preceding step’s
+completion evidence. System instructions come from the new runtime configuration.
+The report records history hashes, recovery duration, token savings (including
+no-op attempts), and provider confirmation. A recovery run with boundaries must
+exercise at least one token-reducing compaction to pass. This tests orderly
+runtime recreation; it does not simulate a process crash or restore a durable goal.
+
 The printed temporary directory contains `soak-report.json` with request counts,
 maximum serialized request size, compaction events, memory samples, file descriptor
 counts where available, and event-loop lag. These measurements have no fixed
@@ -73,7 +145,39 @@ performance thresholds. Scripted delays do not measure model latency or quality;
 a passing bounded run does not establish long-term memory stability or goal
 recovery under prolonged use.
 
+The soak uses a scripted provider and the Minimal execution profile, with Auto
+inference, todo policy, and optional capability services disabled. It exercises
+normal HTTP/tool execution, compaction, orderly runtime recreation, and history
+restoration. It does not directly exercise live goal grading, sandbox enforcement,
+or the task-store and cache-specific behaviors covered by separate regressions.
+
+Reports also record Bun/platform versions, Git commit/dirty status, and the
+fixture’s actual runtime options. `source-manifest.json` lists SHA-256 hashes of
+selected text sources under package `src` trees plus package/root manifests,
+including untracked files. The report records aggregate start/end hashes and
+fails if they differ. Symlinks, external dependency contents, native artifacts,
+and non-`src` assets are excluded; this is a scoped source fingerprint rather
+than a complete environment archive. Matching endpoint hashes cannot prove that
+no transient edit occurred and was reverted during the run. Git metadata is
+optional if its bounded read-only queries fail. Earlier reports predate these
+provenance fields.
+
+The latest 500-turn recovery run on 2026-11-10 passed 500 tool steps,
+1,000 scripted HTTP requests, and nine provider-confirmed disk-history restores
+in 256.029 seconds. File descriptors remained at 17 during sampling and were 14
+after shutdown; event-loop lag p95 was 0.773 ms. Its 899-file scoped source
+manifest matched at start and end. Report:
+`/home/seman/.cache/logician-validation/soak-current-zRLxNf/logician-harness-soak-uThBw0/soak-report.json`. This is bounded fixture
+evidence, with the limitations above; it is not a controlled performance
+comparison with older runs.
+
 ## Live model trials
+
+Agent and command-grader `timeoutMs`, and trial `limits.wallTimeMs`, must be
+integers from 1 to 2,147,483,647 milliseconds when supplied. Larger native-timer
+delays can overflow; manifest validation and process launch reject them before
+creating process output artifacts. Omitted deadlines retain their existing
+runner defaults.
 
 Configure the desired provider, model, and explicit permission policy, then run:
 
@@ -98,10 +202,52 @@ approve interactive permission requests: configure rules that allow the tools
 required by these trusted fixtures. Blocked core outcomes produce non-success
 terminal receipts and exit codes.
 
-The current configured local endpoint was unavailable during the 2026-11-09
-implementation pass. No new live-model score is claimed. The toy baseline is
+The current configured local endpoint was unavailable during the 2026-11-10
+verification pass. No new live-model score is claimed. The toy baseline is
 also too small to establish general coding quality; expand it with longer tasks
 and held-out acceptance checks before drawing release conclusions.
+
+## Compare harness policies without overstating results
+
+Keep scripted reliability, runtime performance, and live task quality as separate
+claims. A passing soak establishes its declared invariants for its recorded
+fixture and duration; it cannot establish that Auto solves more tasks than Minimal.
+
+Before a live comparison, freeze the source revision/fingerprint, provider model
+and version where available, endpoint configuration, task fixtures, permissions,
+tool inventory, and graders. Compare Auto and Minimal on the same tasks with the
+same time, token, and attempt budgets; explicitly report any budget the runner
+cannot enforce or measure. The current runner enforces wall time and rejects corpus token/cost limits
+because it cannot enforce them.
+Use fresh workspaces for every trial, repeat trials, retain terminal trajectories
+and independent grader evidence, and report failures/timeouts as outcomes.
+
+| Question | Evidence required | Current limitation |
+| --- | --- | --- |
+| Does the harness honor lifecycle contracts? | Scripted positive/negative controls and cancellation/recovery regressions | Does not establish model capability |
+| Is the runtime responsive under sustained use? | Source-pinned soak, memory/FD/lag samples, bounded workload description | Minimal fixture omits optional feature policies |
+| Does Auto improve outcomes over Minimal? | Paired repeated trials with matched budgets, frozen model and independent graders | No live comparison while the endpoint is unavailable |
+| Does a policy generalize? | Acceptance tasks and graders held out from policy tuning, reported separately | The small public toy corpus is a development check |
+
+Keep development tasks separate from release acceptance tasks. Do not tune a
+policy against acceptance grader feedback and then count those tasks as held-out
+evidence. Change one policy at a time when attributing a gain; include the simpler
+baseline even when a more elaborate harness appears promising. This is an
+evaluation protocol, not a claim that the current CLI automatically provisions
+held-out graders or enforces all matched budgets.
+
+This protocol is informed by the October 2026
+[Apple research summary](https://machinelearning.apple.com/research/harness-autonomous-ml-engineering),
+which reports no benefit from more elaborate harnesses on its MLE benchmarks
+under equal time and backbone conditions, and the abstract of
+[Rethinking the Evaluation of Harness Evolution for Agents, v4](https://arxiv.org/abs/2607.12227v4),
+which motivates matched-budget baselines and held-out evaluation. These are
+setting-specific findings, not measurements of Logician. Only the summary and
+abstract were reviewed here; their full methods were not audited or replicated.
+[Anthropic's interface design account](https://www.anthropic.com/research/managed-agents)
+also motivates keeping durable session state, loop policy, and execution adapters
+independently replaceable; that is an architectural inference for this project,
+not evidence that a hosted-service performance result transfers to Logician.
 
 ## Fixtures and isolation
 

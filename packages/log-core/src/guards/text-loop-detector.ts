@@ -20,17 +20,23 @@ const EXACT_SHORT_MAX_UNIT = 60;
 const EXACT_LONG_MIN_REPEATED_CHARS = 1024;
 /** Maximum unit length for long cycle detection. */
 const EXACT_LONG_MAX_UNIT = 1024;
+/** Enough for every supported unit's count and repeated-character thresholds. */
+const EXACT_SUFFIX_WINDOW = EXACT_LONG_MAX_UNIT * 3;
 
 /**
  * Detect exact suffix cycles using Z-algorithm on reversed text.
- * Returns [unit, count] when a cycle is found, null otherwise.
+ * Returns [unit, count] observed within the bounded suffix, or null.
  */
 function detectExactSuffixCycle(
 	text: string,
 ): [unit: string, count: number] | null {
 	if (text.length < EXACT_SHORT_MIN_REPEATED_CHARS) return null;
 
-	const reversed = text.split("").reverse().join("");
+	const reversed = text
+		.slice(-EXACT_SUFFIX_WINDOW)
+		.split("")
+		.reverse()
+		.join("");
 	const z = new Uint16Array(reversed.length);
 	let left = 0;
 	let right = 0;
@@ -139,6 +145,7 @@ export interface TextLoopDetectorOptions {
 }
 
 export class TextLoopDetector {
+	#streamSuffix = "";
 	#semanticHeuristics: boolean;
 	/** Recent trigram fingerprints for similarity comparison. */
 	#window: Set<string>[] = [];
@@ -183,19 +190,26 @@ export class TextLoopDetector {
 	}
 
 	/**
-	 * Check accumulated text from a stream of deltas.
-	 * Call after each delta to detect loops incrementally.
+	 * Check exact cycles across streamed deltas using a bounded suffix.
+	 * Semantic heuristics belong to check() on the completed message, so
+	 * partial or repeated snapshots never seed paragraph history here.
 	 */
 	push(delta: string): string | null {
-		// For incremental detection, we accumulate and check the suffix
 		if (!delta) return null;
-		return this.check(delta);
+		this.#streamSuffix = (
+			this.#streamSuffix + delta.slice(-EXACT_SUFFIX_WINDOW)
+		).slice(-EXACT_SUFFIX_WINDOW);
+		const exact = detectExactSuffixCycle(this.#streamSuffix);
+		if (!exact) return null;
+		const [unit, count] = exact;
+		return `Exact repetition detected: "${unit.slice(0, 40)}..." repeated ${count}×`;
 	}
 
 	/**
 	 * Reset the detector state. Call between turns.
 	 */
 	reset(): void {
+		this.#streamSuffix = "";
 		this.#window = [];
 		this.#wordWindow = [];
 		this.#anchorWindow = [];

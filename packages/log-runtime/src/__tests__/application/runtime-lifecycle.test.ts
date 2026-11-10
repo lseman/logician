@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
 	RuntimeLifecycle,
 	type RuntimeLifecycleDependencies,
-} from "../../application/services/runtime-lifecycle.ts";
+} from "../../application/lifecycle/runtime-lifecycle.ts";
 
 function createLifecycle(
 	overrides: Partial<RuntimeLifecycleDependencies> = {},

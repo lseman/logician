@@ -44,7 +44,8 @@ test("direct harness callers can cancel context-full compaction with a native ho
 	options.hooks = {
 		beforeCompact: (_context, suppliedSignal) => {
 			checks++;
-			expect(suppliedSignal).toBe(signal);
+			expect(suppliedSignal).toBeInstanceOf(AbortSignal);
+			expect(suppliedSignal?.aborted).toBe(signal.aborted);
 			return { cancel: true };
 		},
 	};

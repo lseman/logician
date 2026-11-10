@@ -14,6 +14,7 @@ import type {
 	TranscriptEvent,
 	TurnEndEvent,
 } from "@logician/log-core/events";
+import { notifyObserver } from "@logician/log-core/observers";
 import {
 	getChildChunks,
 	getChildToolCalls,
@@ -1230,11 +1231,7 @@ export class Transcript {
 
 	private notify(): void {
 		for (const cb of this.listeners) {
-			try {
-				cb();
-			} catch {
-				// Don't crash on bad listeners
-			}
+			notifyObserver(cb, undefined);
 		}
 	}
 }

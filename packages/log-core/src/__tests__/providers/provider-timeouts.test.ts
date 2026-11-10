@@ -137,3 +137,357 @@ void test("timeout guards do not fire on a healthy fast stream", async () => {
 		server.stop(true);
 	}
 });
+
+void test("provider deadline options reject invalid timer values before any request", () => {
+	for (const key of [
+		"initialResponseTimeoutMs",
+		"streamIdleTimeoutMs",
+	] as const) {
+		for (const value of [
+			NaN,
+			Infinity,
+			-Infinity,
+			-1,
+			2_147_483_648,
+			"10",
+			true,
+			null,
+		]) {
+			assert.throws(
+				() =>
+					new OpenAIBackend({
+						baseUrl: "http://127.0.0.1:1",
+						model: "test",
+						[key]: value as never,
+					}),
+				RangeError,
+			);
+		}
+		for (const value of [undefined, 0, 0.1, 2_147_483_647]) {
+			const backend = new OpenAIBackend({
+				baseUrl: "http://127.0.0.1:1",
+				model: "test",
+				[key]: value,
+			});
+			assert.ok(backend.withModel("other") instanceof OpenAIBackend);
+		}
+	}
+});
+
+void test("fractional initial-response deadlines round up and produce a retryable timeout", async () => {
+	const server = Bun.serve({
+		port: 0,
+		fetch: () => new Promise<Response>(() => {}),
+	});
+	try {
+		const backend = new OpenAIBackend({
+			baseUrl: `http://127.0.0.1:${server.port}`,
+			model: "test",
+			initialResponseTimeoutMs: 0.1,
+		});
+		await assert.rejects(
+			backend.generate([{ role: "user", content: "hi" }]),
+			error =>
+				error instanceof BackendError &&
+				error.category === "transient" &&
+				/No response/.test(error.message),
+		);
+	} finally {
+		server.stop(true);
+	}
+});
+
+void test("initial-response deadline ends at headers rather than aborting a healthy slow body", async () => {
+	const encoder = new TextEncoder();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const server = Bun.serve({
+		port: 0,
+		fetch: () =>
+			new Response(
+				new ReadableStream({
+					start(controller) {
+						controller.enqueue(
+							encoder.encode(
+								'data: {"choices":[{"delta":{"content":"hello"}}]}\n\n',
+							),
+						);
+						timer = setTimeout(() => {
+							controller.enqueue(
+								encoder.encode(
+									'data: {"choices":[{"delta":{"content":" late"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+								),
+							);
+							controller.close();
+						}, 250);
+					},
+					cancel() {
+						clearTimeout(timer);
+					},
+				}),
+				{ headers: { "Content-Type": "text/event-stream" } },
+			),
+	});
+	try {
+		const backend = new OpenAIBackend({
+			baseUrl: `http://127.0.0.1:${server.port}`,
+			model: "test",
+			initialResponseTimeoutMs: 100,
+			streamIdleTimeoutMs: 1000,
+		});
+		let content = "";
+		await backend.generate([{ role: "user", content: "hi" }], {
+			callbacks: {
+				onDelta: delta => {
+					content += delta;
+				},
+			},
+		});
+		assert.equal(content, "hello late");
+	} finally {
+		clearTimeout(timer);
+		server.stop(true);
+	}
+});
+
+void test("caller cancellation still reaches the body after the header deadline is released", async () => {
+	const controller = new AbortController();
+	const server = Bun.serve({
+		port: 0,
+		fetch: () =>
+			wedgedSseResponse(
+				'data: {"choices":[{"delta":{"content":"hello"}}]}\n\n',
+			),
+	});
+	try {
+		const backend = new OpenAIBackend({
+			baseUrl: `http://127.0.0.1:${server.port}`,
+			model: "test",
+			initialResponseTimeoutMs: 100,
+			streamIdleTimeoutMs: 1000,
+		});
+		await assert.rejects(
+			backend.generate([{ role: "user", content: "hi" }], {
+				signal: controller.signal,
+				callbacks: { onDelta: () => controller.abort() },
+			}),
+		);
+		assert.equal(controller.signal.aborted, true);
+	} finally {
+		server.stop(true);
+	}
+});
+
+void test("SSE completion releases an open provider body without waiting for idle timeout", async () => {
+	const closed = Promise.withResolvers<void>();
+	const encoder = new TextEncoder();
+	const server = Bun.serve({
+		port: 0,
+		fetch: () =>
+			new Response(
+				new ReadableStream({
+					start(controller) {
+						controller.enqueue(
+							encoder.encode(
+								'data: {"choices":[{"delta":{"content":"finished"},"finish_reason":"stop"}],"usage":{"prompt_tokens":2,"completion_tokens":1,"total_tokens":3}}\n\ndata: [DONE]\n\n',
+							),
+						);
+					},
+					cancel() {
+						closed.resolve();
+					},
+				}),
+				{ headers: { "Content-Type": "text/event-stream" } },
+			),
+	});
+	try {
+		const backend = new OpenAIBackend({
+			baseUrl: `http://127.0.0.1:${server.port}`,
+			model: "test",
+			streamIdleTimeoutMs: 100,
+		});
+		let content = "";
+		const result = await backend.generate([{ role: "user", content: "hi" }], {
+			callbacks: {
+				onDelta: delta => {
+					content += delta;
+				},
+			},
+		});
+		assert.equal(content, "finished");
+		assert.equal(result.usage?.totalTokens, 3);
+		await closed.promise;
+	} finally {
+		server.stop(true);
+	}
+});
+
+void test("stalled HTTP error bodies retain rate-limit classification and release the connection", async () => {
+	const closed = Promise.withResolvers<void>();
+	const server = Bun.serve({
+		port: 0,
+		fetch: () =>
+			new Response(
+				new ReadableStream({
+					start(controller) {
+						controller.enqueue(new TextEncoder().encode("quota unavailable"));
+					},
+					cancel() {
+						closed.resolve();
+					},
+				}),
+				{ status: 429, headers: { "Retry-After": "2" } },
+			),
+	});
+	try {
+		const backend = new OpenAIBackend({
+			baseUrl: `http://127.0.0.1:${server.port}`,
+			model: "test",
+			streamIdleTimeoutMs: 50,
+		});
+		await assert.rejects(
+			backend.generate([{ role: "user", content: "hi" }]),
+			error =>
+				error instanceof BackendError &&
+				error.category === "rate_limit" &&
+				error.retryAfterMs === 2000 &&
+				/quota unavailable/.test(error.message) &&
+				/idle timeout/.test(error.message),
+		);
+		await closed.promise;
+	} finally {
+		server.stop(true);
+	}
+});
+
+void test("oversized provider errors stop capture at the diagnostic byte bound", async () => {
+	const closed = Promise.withResolvers<void>();
+	const server = Bun.serve({
+		port: 0,
+		fetch: () =>
+			new Response(
+				new ReadableStream({
+					start(controller) {
+						controller.enqueue(
+							new TextEncoder().encode(
+								"invalid request: " + "x".repeat(100_000),
+							),
+						);
+					},
+					cancel() {
+						closed.resolve();
+					},
+				}),
+				{ status: 400 },
+			),
+	});
+	try {
+		const backend = new OpenAIBackend({
+			baseUrl: `http://127.0.0.1:${server.port}`,
+			model: "test",
+			streamIdleTimeoutMs: 1000,
+		});
+		await assert.rejects(
+			backend.generate([{ role: "user", content: "hi" }]),
+			error =>
+				error instanceof BackendError &&
+				error.category === "client" &&
+				error.message.length < 66_000 &&
+				/limited to 65536 bytes/.test(error.message),
+		);
+		await closed.promise;
+	} finally {
+		server.stop(true);
+	}
+});
+
+for (const callback of ["onDelta", "onSnapshot", "onToolCallStart"] as const) {
+	void test(`provider ${callback} failures propagate unchanged and release the body`, async () => {
+		const closed = Promise.withResolvers<void>();
+		const marker = new Error(`${callback} host failure`);
+		const payload = {
+			choices: [
+				{
+					delta: {
+						content: "hello",
+						tool_calls: [
+							{
+								index: 0,
+								id: "call",
+								function: { name: "noop", arguments: "{}" },
+							},
+						],
+					},
+				},
+			],
+		};
+		const server = Bun.serve({
+			port: 0,
+			fetch: () =>
+				new Response(
+					new ReadableStream({
+						start(controller) {
+							controller.enqueue(
+								new TextEncoder().encode(
+									`data: ${JSON.stringify(payload)}\n\ndata: [DONE]\n\n`,
+								),
+							);
+						},
+						cancel() {
+							closed.resolve();
+						},
+					}),
+					{ headers: { "Content-Type": "text/event-stream" } },
+				),
+		});
+		try {
+			const backend = new OpenAIBackend({
+				baseUrl: `http://127.0.0.1:${server.port}`,
+				model: "test",
+			});
+			await assert.rejects(
+				backend.generate([{ role: "user", content: "hi" }], {
+					callbacks: {
+						[callback]: () => {
+							throw marker;
+						},
+					},
+				}),
+				error => error === marker,
+			);
+			await closed.promise;
+		} finally {
+			server.stop(true);
+		}
+	});
+}
+
+void test("malformed SSE JSON and non-object frames remain skippable", async () => {
+	const server = Bun.serve({
+		port: 0,
+		fetch: () =>
+			sseResponse([
+				"data: {invalid\n\n",
+				"data: null\n\n",
+				"data: []\n\n",
+				'data: {"choices":[{"delta":{"content":"valid"},"finish_reason":"stop"}]}\n\n',
+				"data: [DONE]\n\n",
+			]),
+	});
+	try {
+		const backend = new OpenAIBackend({
+			baseUrl: `http://127.0.0.1:${server.port}`,
+			model: "test",
+		});
+		let content = "";
+		await backend.generate([{ role: "user", content: "hi" }], {
+			callbacks: {
+				onDelta: delta => {
+					content += delta;
+				},
+			},
+		});
+		assert.equal(content, "valid");
+	} finally {
+		server.stop(true);
+	}
+});

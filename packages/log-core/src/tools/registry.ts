@@ -72,7 +72,8 @@ const ERROR_CODE_HINTS: Record<string, string> = {
 };
 
 /** Append an actionable hint for a recognized error code, if any. */
-function describeToolError(error: Error): string {
+function describeToolError(error: unknown): string {
+	if (!(error instanceof Error)) return String(error);
 	const code = (error as NodeJS.ErrnoException).code;
 	const hint = code ? ERROR_CODE_HINTS[code] : undefined;
 	return hint ? `${error.message} — ${hint}` : error.message;
@@ -328,6 +329,17 @@ export class ToolRegistry {
 		context?: ToolContext,
 		preparedArgs?: Record<string, unknown>,
 	): Promise<ToolResult> {
+		const ownerSignal = this.ctx.signal;
+		const callSignal = context?.signal;
+		const parentSignal =
+			ownerSignal && callSignal && ownerSignal !== callSignal
+				? AbortSignal.any([ownerSignal, callSignal])
+				: (callSignal ?? ownerSignal);
+		if (parentSignal?.aborted)
+			return {
+				content: `Error executing ${call.name}: ${describeToolError(parentSignal.reason ?? new Error("Operation aborted"))}`,
+				isError: true,
+			};
 		if (preparedArgs === undefined) {
 			const prepared = this.prepare(call);
 			if (prepared.error) {
@@ -362,7 +374,12 @@ export class ToolRegistry {
 				this.extractMtimeKey(call.name, args) ?? undefined,
 			);
 			if (cached) {
-				return { content: cached.result };
+				return {
+					content: cached.result,
+					isError: cached.explicitIsError,
+					details: cached.details,
+					terminate: cached.terminate,
+				};
 			}
 		}
 
@@ -373,16 +390,27 @@ export class ToolRegistry {
 				this.defaultToolTimeoutMs;
 			const executionScope = new CancellationScope({
 				operation: `tool ${call.name}`,
-				parent: context?.signal ?? this.ctx.signal,
+				parent: parentSignal,
 				timeoutMs,
 			});
-			const raw: string | ToolResult = await executionScope.run(signal =>
-				tool.execute(args, {
-					...this.ctx,
-					...context,
-					signal,
-				}),
-			);
+			let acceptingUpdates = true;
+			let raw: string | ToolResult;
+			const onUpdate = context?.onUpdate ?? this.ctx.onUpdate;
+			try {
+				raw = await executionScope.run(signal =>
+					tool.execute(args, {
+						...this.ctx,
+						...context,
+						signal,
+						onUpdate: partial => {
+							if (acceptingUpdates && !signal.aborted) onUpdate?.(partial);
+						},
+					}),
+				);
+			} finally {
+				acceptingUpdates = false;
+			}
+			parentSignal?.throwIfAborted();
 			// Normalize the string | ToolResult union to a ToolResult.
 			const result: ToolResult =
 				typeof raw === "string" ? { content: raw } : raw;
@@ -399,11 +427,10 @@ export class ToolRegistry {
 			}
 
 			if (useCache && !result.isError) {
-				this.cache?.put(
+				this.cache?.putResult(
 					call.name,
 					JSON.stringify(args),
-					result.content,
-					false,
+					result,
 					this.extractMtimeKey(call.name, args) ?? undefined,
 				);
 			}
@@ -411,7 +438,7 @@ export class ToolRegistry {
 			if (call.name === "bash") setResult(call.id, result.content);
 			return result;
 		} catch (_e: unknown) {
-			const error = _e as Error;
+			const error = _e;
 			if (isBashDebuggerEnabled() && call.name === "bash") {
 				setResult(
 					call.id,

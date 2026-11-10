@@ -14,7 +14,7 @@ export interface AdaptiveModeSignals {
 	objective: string;
 	/** Whether a tool has been called yet this run. */
 	performedToolWork: boolean;
-	/** Tool calls whose result matched a failure pattern, this run. */
+	/** Tool calls explicitly marked failed or matching a legacy failure pattern, this run. */
 	toolFailures: number;
 }
 

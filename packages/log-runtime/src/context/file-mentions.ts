@@ -8,7 +8,12 @@ import { loadNative } from "../utilities/native-addon.ts";
 
 const DEFAULT_LIMIT = 5000;
 
-let cache: { cwd: string; files: string[]; expiresAt: number } | null = null;
+let cache: {
+	cwd: string;
+	limit: number;
+	files: Promise<string[]>;
+	expiresAt: number;
+} | null = null;
 const CACHE_TTL_MS = 15000;
 
 /**
@@ -20,14 +25,29 @@ export async function listProjectFiles(
 	cwd: string,
 	limit: number = DEFAULT_LIMIT,
 ): Promise<string[]> {
+	if (!Number.isSafeInteger(limit) || limit < 1)
+		throw new RangeError("File listing limit must be a positive safe integer");
 	const now = Date.now();
-	if (cache && cache.cwd === cwd && cache.expiresAt > now) {
-		return cache.files;
+	if (
+		cache &&
+		cache.cwd === cwd &&
+		cache.limit === limit &&
+		cache.expiresAt > now
+	) {
+		return [...(await cache.files)];
 	}
 
-	const files = await fetchFiles(cwd, limit);
-	cache = { cwd, files, expiresAt: now + CACHE_TTL_MS };
-	return files;
+	// Keep one bounded cache entry; identical concurrent callers share its walk.
+	const entry = {
+		cwd,
+		limit,
+		files: fetchFiles(cwd, limit),
+		expiresAt: Infinity,
+	};
+	cache = entry;
+	const files = await entry.files;
+	entry.expiresAt = Date.now() + CACHE_TTL_MS;
+	return [...files];
 }
 
 async function fetchFiles(cwd: string, limit: number): Promise<string[]> {

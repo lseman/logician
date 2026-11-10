@@ -95,3 +95,82 @@ linuxTest(
 		}
 	},
 );
+
+linuxTest(
+	"explicit sandbox refresh sees executable changes and protects cached results",
+	async () => {
+		const directory = await mkdtemp(
+			path.join(tmpdir(), "logician-bwrap-refresh-"),
+		);
+		const executable = path.join(directory, "bwrap");
+		try {
+			await writeFile(executable, '#!/bin/sh\nprintf "bubblewrap 0.11.0\\n"\n');
+			await chmod(executable, 0o700);
+			const initial = await detectBwrap(directory);
+			assert.equal(initial.available, true);
+			initial.available = false;
+			initial.path = "corrupted";
+			assert.deepEqual(await detectBwrap(directory), {
+				available: true,
+				path: executable,
+			});
+			await writeFile(executable, '#!/bin/sh\nprintf "bubblewrap 0.0.0\\n"\n');
+			assert.equal(
+				(await detectBwrap(directory, undefined, true)).available,
+				false,
+			);
+			await writeFile(executable, '#!/bin/sh\nprintf "bubblewrap 0.11.0\\n"\n');
+			assert.equal(
+				(await detectBwrap(directory, undefined, true)).available,
+				true,
+			);
+		} finally {
+			await rm(directory, { recursive: true, force: true });
+		}
+	},
+);
+
+linuxTest(
+	"explicit host execution does not launch the unrelated Bubblewrap probe",
+	async () => {
+		const directory = await mkdtemp(
+			path.join(tmpdir(), "logician-host-without-probe-"),
+		);
+		try {
+			const executable = path.join(directory, "bwrap");
+			await writeFile(
+				executable,
+				'#!/bin/sh\nprintf probed > "$0.called"\nprintf "bubblewrap 0.11.0\\n"\n',
+			);
+			await chmod(executable, 0o700);
+			const module = new URL("../../tools/sandbox.ts", import.meta.url).href;
+			const program = `import { createSandboxTool } from ${JSON.stringify(module)};
+const result = await createSandboxTool(() => "none").execute({command:"printf host-ok"},{cwd:${JSON.stringify(directory)}});
+process.stdout.write(JSON.stringify(result));`;
+			const child = Bun.spawn([process.execPath, "--eval", program], {
+				env: {
+					...process.env,
+					PATH: `${directory}${path.delimiter}${process.env.PATH ?? ""}`,
+				},
+				stdout: "pipe",
+				stderr: "pipe",
+			});
+			const [exit, stdout, stderr] = await Promise.all([
+				child.exited,
+				new Response(child.stdout).text(),
+				new Response(child.stderr).text(),
+			]);
+			assert.equal(exit, 0, stderr);
+			const result = JSON.parse(stdout) as {
+				content: string;
+				details: Record<string, unknown>;
+			};
+			assert.equal(result.content, "host-ok");
+			assert.equal(result.details.profile, "none");
+			await assert.rejects(access(`${executable}.called`), { code: "ENOENT" });
+			assert.equal("bwrapAvailable" in result.details, false);
+		} finally {
+			await rm(directory, { recursive: true, force: true });
+		}
+	},
+);

@@ -1,3 +1,4 @@
+import { assertTimeoutMs } from "./timeouts.ts";
 import {
 	EVAL_SCHEMA_VERSION,
 	type EvalCorpus,
@@ -24,11 +25,7 @@ function command(value: Record<string, unknown>, label: string): void {
 			value.args.some(arg => typeof arg !== "string"))
 	)
 		throw new Error(`${label}.args must be strings`);
-	if (
-		value.timeoutMs !== undefined &&
-		(!Number.isSafeInteger(value.timeoutMs) || Number(value.timeoutMs) < 1)
-	)
-		throw new Error(`${label}.timeoutMs must be a positive safe integer`);
+	assertTimeoutMs(value.timeoutMs, `${label}.timeoutMs`);
 }
 
 export function validateTask(value: unknown, label = "task"): EvalTask {
@@ -53,12 +50,7 @@ export function validateTask(value: unknown, label = "task"): EvalTask {
 	command(agent, `${label}.agent`);
 	if (task.limits !== undefined) {
 		const limits = object(task.limits, `${label}.limits`);
-		if (
-			limits.wallTimeMs !== undefined &&
-			(!Number.isSafeInteger(limits.wallTimeMs) ||
-				Number(limits.wallTimeMs) < 1)
-		)
-			throw new Error("wallTimeMs must be a positive safe integer");
+		assertTimeoutMs(limits.wallTimeMs, `${label}.limits.wallTimeMs`);
 		if (limits.maxTokens !== undefined || limits.maxCostUsd !== undefined)
 			throw new Error(
 				"Evaluation token/cost limits are not enforced; use wallTimeMs",

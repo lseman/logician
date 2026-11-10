@@ -1,3 +1,4 @@
+import type { ContextCompactor } from "../../execution/config.ts";
 // ── Built-in loop hooks ────────────────────────────────────────────────────
 // Constructs the default safeguard hooks (guards, budget stop, proactive
 // compaction) as a single AgentHooks object.
@@ -14,7 +15,6 @@ import {
 import {
 	COMPACTION_TARGET_FRACTION,
 	type CompactionSettings,
-	type compactToFit,
 	estimateCompactionTokens,
 } from "@logician/log-compaction/engine";
 import type { AgentConfig } from "../../contracts/config.ts";
@@ -87,7 +87,7 @@ export function rewriteCommandWithRtk(command: string): Promise<string> {
 export interface BuiltinHookDeps {
 	fileCheckpoints?: FileCheckpoints;
 	config: AgentConfig;
-	compactContext?: typeof compactToFit | undefined;
+	compactContext?: ContextCompactor | undefined;
 	contextWindowTokens: () => number | undefined;
 	// Session compaction settings (mode, frame options). Proactive compaction
 	// honors a configured "snapcompact" mode — local and LLM-free, so safe

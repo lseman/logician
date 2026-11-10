@@ -25,6 +25,17 @@ export interface ContextInspectionInput {
 	toolDefinitions: ToolDefinitions;
 }
 
+/** Measure the same system zone inspection renders, without counting it twice. */
+export function measureInspectionTokens(input: ContextInspectionInput): number {
+	const messages = input.messages.filter(message => message.role !== "system");
+	if (input.systemPrompt)
+		messages.unshift({ role: "system", content: input.systemPrompt });
+	return (
+		estimateChatPayloadTokensHeuristic(messages, input.toolDefinitions) +
+		estimateTokensHeuristic(input.memoryContext)
+	);
+}
+
 /**
  * Formats and measures the context zones shown by runtime inspection, using
  * the heuristic estimator (not the exact native tokenizer) since this is a
@@ -34,10 +45,8 @@ export interface ContextInspectionInput {
 export function inspectContext(
 	input: ContextInspectionInput,
 ): ContextInspection {
-	const { messages, systemPrompt, memoryContext, toolDefinitions } = input;
-	const tokens =
-		estimateChatPayloadTokensHeuristic(messages, toolDefinitions) +
-		estimateTokensHeuristic(memoryContext);
+	const { messages, systemPrompt, memoryContext } = input;
+	const tokens = measureInspectionTokens(input);
 	const sources = contextSources(input);
 	const sourceLines = sources.map(
 		zone =>
@@ -88,7 +97,9 @@ export function inspectContext(
 
 export function contextSources(input: ContextInspectionInput): ContextSource[] {
 	const { messages, systemPrompt, memoryContext, toolDefinitions } = input;
-	const conversation = messages.filter(message => message.role !== "tool");
+	const conversation = messages.filter(
+		message => message.role !== "tool" && message.role !== "system",
+	);
 	const toolEvidence = messages.filter(message => message.role === "tool");
 	return [
 		{

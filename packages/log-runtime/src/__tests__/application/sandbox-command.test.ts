@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { RuntimeEvent } from "@logician/log-core/events";
-import { SandboxCommand } from "../../application/services/sandbox-command.ts";
+import { SandboxCommand } from "../../application/commands/sandbox-command.ts";
 import { executionCommand } from "../../features/commands/execution-command.ts";
 import { createSandboxTool, type SandboxProfile } from "../../tools/sandbox.ts";
 
@@ -110,4 +110,91 @@ test("Auto status is read-only, supports explicit modes, and validates typos", (
 		"10 iterations",
 	);
 	expect(() => executionCommand("of", "autonomous")).toThrow("Usage");
+});
+
+test("cancelled sandbox commands drain without publishing late results", async () => {
+	const events: RuntimeEvent[] = [];
+	let entered = () => {};
+	const started = new Promise<void>(resolve => {
+		entered = resolve;
+	});
+	const commands = new SandboxCommand({
+		cwd: process.cwd(),
+		getProfile: () => "code",
+		setProfile: () => {},
+		emit: event => events.push(event),
+		tool: {
+			...createSandboxTool(),
+			execute: async (_args, ctx) => {
+				entered();
+				await new Promise<void>(resolve =>
+					ctx.signal?.addEventListener("abort", () => resolve(), {
+						once: true,
+					}),
+				);
+				return { content: "late result after cancellation", isError: false };
+			},
+		},
+	});
+	const work = commands.command("/sandbox run delayed-work");
+	await started;
+	await commands.cancel();
+	await work;
+	expect(events).toEqual([]);
+	expect(commands.isActive()).toBe(false);
+});
+
+test("sandbox status is tracked and cancelled without a late notice", async () => {
+	const events: RuntimeEvent[] = [];
+	let entered = () => {};
+	const started = new Promise<void>(resolve => {
+		entered = resolve;
+	});
+	let probeSignal: AbortSignal | undefined;
+	const commands = new SandboxCommand({
+		cwd: process.cwd(),
+		getProfile: () => "code",
+		setProfile: () => {},
+		emit: event => events.push(event),
+		detect: async (_path, signal, refresh) => {
+			expect(refresh).toBe(true);
+			probeSignal = signal;
+			entered();
+			await new Promise<void>(resolve =>
+				signal?.addEventListener("abort", () => resolve(), { once: true }),
+			);
+			return { available: true, path: "/fake/bwrap" };
+		},
+	});
+	const work = commands.command("/sandbox status");
+	expect(commands.isActive()).toBe(true);
+	await started;
+	await commands.cancel();
+	await work;
+	expect(probeSignal?.aborted).toBe(true);
+	expect(commands.isActive()).toBe(false);
+	expect(events).toEqual([]);
+});
+
+test("sandbox status cancelled before admission work does not probe", async () => {
+	let probes = 0;
+	const commands = new SandboxCommand({
+		cwd: process.cwd(),
+		getProfile: () => "code",
+		setProfile: () => {},
+		emit: () => {},
+		detect: async () => {
+			probes++;
+			return { available: false, path: null };
+		},
+	});
+	const work = commands.command("/sandbox");
+	await commands.cancel();
+	await work;
+	expect(probes).toBe(0);
+	expect(commands.isActive()).toBe(false);
+	await commands.command("/sandbox status");
+	expect(probes).toBe(1);
+	commands.closeAdmission();
+	await expect(commands.command("/sandbox status")).rejects.toThrow("stopped");
 });

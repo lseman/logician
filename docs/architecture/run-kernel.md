@@ -38,7 +38,7 @@ durable store itself.
 ## Runtime shutdown
 
 Runtime shutdown is coordinated by
-`packages/log-runtime/src/application/services/runtime-lifecycle.ts`. It first cancels work
+`packages/log-runtime/src/application/lifecycle/runtime-lifecycle.ts`. It first cancels work
 and ends plugin hooks, then attempts each registered resource cleanup in order,
 awaiting asynchronous operations including goal checkpoint flushing and kernel
 shutdown. One cleanup failure cannot skip later resources or turn-state reset.
@@ -133,3 +133,122 @@ Recovery responsibilities are split by what changed:
 There is deliberately no single global "replay this session from byte zero"
 operation. Each mechanism is scoped to the state it owns and recovers
 independently.
+
+Tool-result caching is opt-in per tool. Cache hits preserve explicit outcome
+status, structured details, and termination decisions; per-call identity belongs
+to the current call. Metadata is copied on insertion and lookup, and uncloneable
+metadata bypasses caching. Reads refresh LRU recency and replacing a key does not
+evict unrelated entries. The cache bounds entry count and retained encoded payload (16 MiB by default).
+Accounting includes the key and rich structured metadata; oversized entries
+bypass reuse. Stats expose the retained byte count. This is not a hard bound
+on heap/RSS, object overhead, or temporary insertion allocations.
+
+Registry cancellation is checked before preparing calls or serving cached results. Distinct
+registry-owner and per-call signals are composed, so either cancels that call;
+a per-call cancellation does not abort its owner or sibling calls.
+Each execution owns progress delivery; late callbacks after settlement or abort
+are ignored even for callers using the registry directly. Cancellation cannot
+populate the cache with a late result. Tools remain responsible for stopping
+their own side effects and releasing resources when their signal aborts.
+
+CancellationScope deadlines accept finite milliseconds from 0 through
+2,147,483,647. Zero or omitted deadlines disable the timer; positive fractional
+values round upward. Invalid values reject before attaching parent listeners.
+Features may impose stricter limits, such as requiring a positive integer for
+goal grading or reserving registry grace for sandbox commands.
+
+Synchronous history-clearing operations require idle state. AgentSession.clearHistory
+checks before lifecycle notifications or mutation, and AgentRuntime.reset checks
+all registered work before clearing tasks or resetting its session. Callers must
+await cancellation before resetting active work.
+
+## Argument-dependent tool ordering
+
+A tool's `executionMode` accepts a static `parallel`/`sequential` value or a
+resolver receiving its prepared, hook-revised arguments. Resolution uses the
+final redirected tool. Throwing or invalid resolvers serialize the call safely.
+Shared calls overlap within the configured concurrency bound; sequential calls
+form ordering barriers. Batch-level sequential execution still limits all work
+to one call, and returned results remain in model order. Todo views use shared
+execution while mutations retain barriers.
+
+## Sandbox ownership
+
+`packages/log-runtime/src/tools/sandbox.ts` owns tool arguments, user-selected
+defaults, timeout admission, and model-visible result formatting. Its internal
+modules keep isolation policy separate from execution: `packages/log-runtime/src/tools/sandbox/isolation.ts`
+owns profile validation, Bubblewrap mount/namespace arguments, and the inherited
+environment allowlist; `packages/log-runtime/src/tools/sandbox/execution.ts`
+owns host versus isolated dispatch, temporary home lifetime, and cleanup.
+Detection and child-process collection retain their existing owners. The public
+tool module reexports existing profile, command-builder, and result contracts.
+Ordinary host tools retain their own execution policies.
+
+## Bash output ownership
+
+`packages/log-runtime/src/tools/bash/output.ts` owns completed capture flushing,
+output minimization, original-output artifact retention, truncation references,
+and exit-status formatting. The bash tool supplies its completed accumulator
+and process outcome through one preparation call. Process tracking, background
+handoff, persistent terminals, cancellation, and batch scheduling remain with
+the bash execution owner. The existing BashDetails type remains available from
+the public bash tool module.
+
+## Native write dispatch
+
+The runtime write tool routes internal URLs, delegates archive-member and SQLite-row
+selectors to the structured-write adapter, then handles ordinary files. The adapter
+owns container read/staleness checks, allowed-path validation, operation selection,
+and queued mutation. Ordinary files and container adapters share the cancellable,
+realpath-keyed file mutation queue; different files may overlap. These adapters do
+not extend the sandbox profile to ordinary host tools.
+
+## Native edit adapter
+
+The edit tool owns its public argument contract, path/read checks, mutation-queue
+admission, and result formatting. Its native-edit adapter owns replacement and
+hashline engine sessions, header validation, conversion to mutation proposals,
+diffs, receipt aggregation, and session cleanup. Native addon loading happens at
+execution time; loading the tool definition does not initialize an edit session.
+Disk mutation still passes through MutationSession and the shared file queue.
+
+Native write/edit mutation sessions carry the tool cancellation signal through
+planning into atomic replacement. The writer checks before destination rename and
+cleans temporary files on cancellation. Delete/move and append have pre-commit
+checks too. These checks cannot undo filesystem operations already submitted;
+active archive/SQLite and custom URL writes have separate backend lifetimes.
+
+Post-edit syntax inspection scans JS/JSX/TS/TSX source without importing the edited
+module or resolving its dependencies. Bun hosts use the in-process parser; Node
+hosts invoke a fixed Bun helper with separate path arguments. Missing/unavailable
+parser input produces no diagnostic. This check does not type-check or execute
+application code; independent verification commands remain the execution path.
+
+MutationSession records successful write/delete/move completion before snapshot
+bookkeeping and diff formatting. A subsequent processing error preserves the
+committed mutation receipt alongside the error. Atomic replacement prepares file
+permissions before rename, avoiding a permission-setting rejection after commit.
+
+Native filesystem/archive/SQLite write results carry explicit success/failure
+metadata. Auto therefore need not classify a successful write from displayed
+source content or infer a guard failure from wording. Legacy string results from
+custom URL backends retain fallback classification.
+
+## MCP discovery lifetime
+
+ToolRouter composes a dedicated MCP discovery owner with the server registry.
+Discovery coalesces one load, publishes tools and connection-error prompt context
+as one completed batch, and suppresses late publication after close. The registry
+retains transport/process cleanup and configuration commands; the router retains
+native-tool/device routing and resource-catalog composition. Closing MCP alone
+ends discovery publication even when the rest of the router is still alive.
+
+## Provider failure contract
+
+See [Provider Requests](./providers.md) for error classification, request and
+stream deadlines, framing budgets, and cancellation ownership.
+
+## Evaluation kernels
+
+See [Evaluation Kernels](./evaluation-kernels.md) for serial asynchronous JS
+execution, completion/wait admission, retained handles, and cancellation.

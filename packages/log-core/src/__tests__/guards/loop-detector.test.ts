@@ -339,3 +339,100 @@ void test("recordTurn resets on reset()", () => {
 	// After reset, same batch does not detect.
 	assert.equal(d.recordTurn(calls, results), null);
 });
+
+void test("batch detection tolerates malformed arguments and still blocks repeats", () => {
+	const detector = new LoopDetector({ batchThreshold: 2 });
+	const calls = [{ id: "bad", name: "read", arguments: '{"path":' }];
+	assert.equal(detector.recordTurn(calls, []), null);
+	const detection = detector.recordTurn(calls, []);
+	assert.equal(detection?.argumentsSummary, '{"path":');
+	assert.equal(detector.checkToolCall("read", '{"path":').guard, "batch-loop");
+	assert.equal(detector.checkToolCall("read", '{"path":"fixed"}').block, false);
+});
+
+void test("batch identity ignores call IDs and order while preserving multiplicity", () => {
+	const detector = new LoopDetector({ batchThreshold: 2 });
+	const call = (id: string, path: string) => ({
+		id,
+		name: "read",
+		arguments: JSON.stringify({ path }),
+	});
+	assert.equal(
+		detector.recordTurn([call("a", "one"), call("z", "two")], []),
+		null,
+	);
+	assert.ok(detector.recordTurn([call("a", "two"), call("z", "one")], []));
+	assert.equal(
+		detector.recordTurn([call("a", "one"), call("z", "one")], []),
+		null,
+	);
+});
+
+void test("prototype-named JSON fields remain significant for loop detection", () => {
+	const detector = new LoopDetector({ batchThreshold: 2 });
+	const call = (value: number) => [
+		{ id: "x", name: "custom", arguments: `{"__proto__":{"value":${value}}}` },
+	];
+	assert.equal(detector.recordTurn(call(1), []), null);
+	assert.equal(detector.recordTurn(call(2), []), null);
+	assert.ok(detector.recordTurn(call(2), []));
+	assert.equal(
+		detector.checkToolCall("custom", '{"__proto__":{"value":1}}').block,
+		false,
+	);
+});
+
+void test("failure guards remain active when duplicate detection is disabled", () => {
+	for (const kind of ["signature", "path", "category"] as const) {
+		const detector = new LoopDetector({
+			duplicateThreshold: 0,
+			failureThreshold: 2,
+		});
+		if (kind === "signature") {
+			detector.recordFailure("exec", '{"command":"build"}', "Error: first");
+			detector.recordFailure("exec", '{"command":"build"}', "Error: second");
+		} else if (kind === "path") {
+			detector.recordFailure("edit", '{"path":"a","line":1}', "Error: first");
+			detector.recordFailure("edit", '{"path":"a","line":2}', "Error: second");
+		} else {
+			detector.recordFailure("read", '{"path":"a"}', "Error: missing");
+			detector.recordFailure("read", '{"path":"b"}', "Error: missing");
+		}
+		const name =
+			kind === "signature" ? "exec" : kind === "path" ? "edit" : "read";
+		const args =
+			kind === "signature"
+				? '{"command":"build"}'
+				: kind === "path"
+					? '{"path":"a","line":3}'
+					: '{"path":"c"}';
+		assert.equal(detector.checkToolCall(name, args).guard, "failure", kind);
+		detector.recordSuccess(name, args);
+		assert.equal(
+			detector.checkToolCall(name, args).block,
+			false,
+			`${kind} recovery`,
+		);
+	}
+});
+
+void test("path failures allow diagnostic tools without clearing the failing operation", () => {
+	const detector = new LoopDetector({
+		duplicateThreshold: 0,
+		failureThreshold: 2,
+	});
+	detector.recordFailure("edit", '{"path":"a.ts","line":1}', "Error: first");
+	detector.recordFailure("edit", '{"path":"a.ts","line":2}', "Error: second");
+	assert.equal(detector.checkToolCall("read", '{"path":"a.ts"}').block, false);
+	detector.recordSuccess("read", '{"path":"a.ts"}');
+	assert.equal(
+		detector.checkToolCall("edit", '{"path":"a.ts","line":3}').guard,
+		"failure",
+	);
+	assert.equal(detector.checkToolCall("edit", '{"path":"b.ts"}').block, false);
+	detector.recordSuccess("edit", '{"path":"a.ts","line":3}');
+	assert.equal(
+		detector.checkToolCall("edit", '{"path":"a.ts","line":4}').block,
+		false,
+	);
+});

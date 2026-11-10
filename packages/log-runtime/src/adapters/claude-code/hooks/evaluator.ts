@@ -26,7 +26,7 @@ export function createHookEvaluator(dependencies: {
 		const prompt = command.prompt ?? command.agent;
 		if (!prompt) throw new Error("Model hook requires a prompt.");
 		const content = prompt.includes("$ARGUMENTS")
-			? prompt.replaceAll("$ARGUMENTS", input)
+			? prompt.replaceAll("$ARGUMENTS", () => input)
 			: `${prompt}\n\nHook input:\n${input}`;
 		const messages = await runAgentLoop(
 			{

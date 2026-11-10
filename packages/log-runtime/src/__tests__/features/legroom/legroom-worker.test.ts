@@ -10,15 +10,38 @@ afterEach(() => {
 	for (const worker of workers.splice(0)) worker.close();
 });
 
-void test("LegroomWorker transforms messages through the persistent SDK", async () => {
+void test("LegroomWorker transforms messages through the persistent SDK with an offline tokenizer fixture", async () => {
 	const worker = new LegroomWorker({
 		python: legroomPython,
-		args: ["-m", "legroom.integration.sdk_worker"],
+		// Exercise the real SDK and token-counting path without downloading a
+		// model vocabulary when CI supplies a fresh temporary directory.
+		args: [
+			"-c",
+			`
+import tiktoken
+import tiktoken.load
+import legroom.analysis.tokenizer as tokenizer
+from legroom.integration.sdk_worker import main
+
+def forbid_download(url):
+    raise RuntimeError("SDK integration fixture must not download tokenizer assets")
+
+tiktoken.load.read_file = forbid_download
+encoding = tiktoken.Encoding(
+    name="sdk-fixture-bytes",
+    pat_str=r"[\\s\\S]",
+    mergeable_ranks={bytes([i]): i for i in range(256)},
+    special_tokens={},
+)
+tokenizer.get_encoding = lambda model: encoding
+main()
+`,
+		],
 		config: { optimize: false },
 		failOpen: false,
 	});
 	workers.push(worker);
-	const messages = [{ role: "user", content: "hello" }];
+	const messages = [{ role: "user", content: "hello 🌱" }];
 
 	assert.deepEqual(await worker.compress(messages, "gpt-4o"), messages);
 	assert.deepEqual(await worker.compress([], "gpt-4o"), []);

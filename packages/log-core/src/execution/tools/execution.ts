@@ -1,6 +1,6 @@
 import { createToolResultMessage } from "../../providers/messages.ts";
 import { EventDelivery } from "../events/delivery.ts";
-import { runToolHook } from "./hooks.ts";
+import { runCancellableHook } from "../hooks.ts";
 import {
 	CANCELLED_TOOL_RESULT,
 	type PreparedToolPlan,
@@ -18,6 +18,7 @@ export async function executePreparedTool(
 		plan.immediateContent ??
 		(signal?.aborted ? CANCELLED_TOOL_RESULT : undefined);
 	let isError = plan.immediateError || resultText === CANCELLED_TOOL_RESULT;
+	let explicitIsError: boolean | undefined = isError ? true : undefined;
 	let resultDetails: Record<string, unknown> | undefined;
 	let terminate = false;
 	let accepting = true;
@@ -50,6 +51,7 @@ export async function executePreparedTool(
 
 		resultText = result.content;
 		isError = result.isError === true;
+		explicitIsError = result.isError;
 		resultDetails = result.details;
 		terminate = result.terminate === true;
 		executed = true;
@@ -63,12 +65,15 @@ export async function executePreparedTool(
 		iteration,
 	};
 	const after = options.hooks?.afterToolCall
-		? await runToolHook("after tool call", signal, hookSignal =>
+		? await runCancellableHook("after tool call", signal, hookSignal =>
 				options.hooks?.afterToolCall?.(context, hookSignal),
 			)
 		: undefined;
 	if (after?.content !== undefined) resultText = after.content;
-	if (after?.isError !== undefined) isError = after.isError;
+	if (after?.isError !== undefined) {
+		isError = after.isError;
+		explicitIsError = after.isError;
+	}
 	await emit({
 		type: "tool_call_end",
 		toolName: prepared.call.name,
@@ -88,7 +93,7 @@ export async function executePreparedTool(
 			prepared.call.id,
 			prepared.call.name,
 			resultText,
-			isError,
+			explicitIsError,
 			resultDetails,
 		),
 		terminate: after?.terminate ?? terminate,

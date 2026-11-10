@@ -3,6 +3,7 @@
 // Polls the kernel's persistent completion registry for results.
 
 import type { Tool, ToolContext } from "@logician/log-core";
+import { buildWaitKernelCode } from "./completion-kernel.ts";
 import type { KernelManager, KernelManagerConfig } from "./kernel-manager.ts";
 
 export interface WaitToolDeps {
@@ -19,53 +20,20 @@ const waitSchema = {
 			description:
 				"Completion handles to wait for. Use handles returned from the completion tool.",
 		},
+		consume: {
+			type: "boolean",
+			description:
+				"Release requested results after returning them. Defaults to false.",
+		},
 		timeout_ms: {
-			type: "number",
+			type: "integer",
+			minimum: 0,
+			maximum: 2_147_482_647,
 			description: "Maximum wait time in milliseconds. Defaults to 30000.",
 		},
 	},
 	required: ["handles"],
 } as const;
-
-const WAIT_KERNEL_CODE = `
-// Wait for pending completions in the kernel's persistent registry.
-if (typeof __ompCompletions === 'undefined') {
-    __ompCompletions = new Map();
-}
-
-const handles = %HANDLES%;
-const timeoutMs = %TIMEOUT_MS%;
-const results = [];
-
-const start = performance.now();
-let allDone = false;
-
-while (!allDone && (performance.now() - start) < timeoutMs) {
-    allDone = true;
-    for (const id of handles) {
-        if (!__ompCompletions.has(id)) {
-            allDone = false;
-            await new Promise(r => setTimeout(r, 100));
-            break;
-        }
-    }
-    if (allDone) break;
-}
-
-for (const id of handles) {
-    const result = __ompCompletions.get(id);
-    results.push({
-        handle: id,
-        status: result ? 'completed' : 'timeout',
-        text: result?.text || '',
-        model: result?.model,
-        finishReason: result?.finishReason,
-        validation: result?.validation,
-    });
-}
-
-JSON.stringify(results);
-`;
 
 /**
  * Wait for pending completion handles to resolve.
@@ -86,27 +54,51 @@ export function createWaitTool(deps: WaitToolDeps): Tool {
 			"Pass completion handles from the completion tool output",
 			"Results return in input order",
 			"Timed-out handles show status: 'timeout'",
+			"Set consume=true when retrieved results are no longer needed",
 		],
 		readOnly: true,
 		executionMode: "sequential",
 		parameters: waitSchema,
 		execute: async (
 			args: Record<string, unknown>,
-			_ctx: ToolContext,
+			ctx: ToolContext,
 		): Promise<string> => {
-			const handles = args.handles as string[];
-			const timeoutMs = (Number(args.timeout_ms) || 30_000) as number;
-
-			if (!handles?.length) {
+			if (
+				Object.keys(args).some(
+					key => !["handles", "timeout_ms", "consume"].includes(key),
+				)
+			)
+				return "Error: wait accepts only handles, timeout_ms, and consume.";
+			if (args.consume !== undefined && typeof args.consume !== "boolean")
+				return "Error: consume must be a boolean.";
+			const handles = args.handles;
+			const timeoutMs = args.timeout_ms ?? 30_000;
+			if (
+				!Array.isArray(handles) ||
+				!handles.length ||
+				handles.some(handle => typeof handle !== "string" || !handle.trim())
+			)
 				return "Error: handles must be a non-empty array of handle IDs.";
-			}
+			if (
+				typeof timeoutMs !== "number" ||
+				!Number.isSafeInteger(timeoutMs) ||
+				timeoutMs < 0 ||
+				timeoutMs > 2_147_482_647
+			)
+				return "Error: timeout_ms must be an integer from 0 to 2147482647.";
 
-			const code = WAIT_KERNEL_CODE.replace(
-				"%HANDLES%",
-				JSON.stringify(handles),
-			).replace("%TIMEOUT_MS%", String(timeoutMs));
-
-			const result = await deps.kernel.js.eval(code, timeoutMs);
+			const code = buildWaitKernelCode(
+				handles,
+				timeoutMs,
+				args.consume === true,
+			);
+			// Allow the polling loop to report per-handle timeouts before its deadline.
+			const result = await deps.kernel.eval({
+				language: "js",
+				code,
+				timeoutMs: timeoutMs + 1000,
+				signal: ctx.signal,
+			});
 
 			if (result.status === "success") {
 				try {

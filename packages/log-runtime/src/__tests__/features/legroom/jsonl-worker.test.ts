@@ -4,6 +4,22 @@ import { MemoriamWorker } from "../../../features/memoriam/worker.ts";
 import { JsonlWorker } from "../../../features/sdk/jsonl-worker.ts";
 
 const clients: Array<{ close(): void }> = [];
+test("SDK clients reject deadlines outside the native timer contract", () => {
+	for (const timeoutMs of [0, -1, 0.5, NaN, Infinity, 2_147_483_648]) {
+		for (const Client of [LegroomWorker, MemoriamWorker])
+			expect(() => new Client({ timeoutMs })).toThrow(
+				"integer from 1 to 2147483647 ms",
+			);
+	}
+	for (const timeoutMs of [undefined, 1, 2_147_483_647]) {
+		const client = new JsonlWorker({
+			name: "Timer fixture",
+			args: [],
+			timeoutMs,
+		});
+		clients.push(client);
+	}
+});
 afterEach(() => {
 	for (const client of clients.splice(0)) client.close();
 });
@@ -53,6 +69,30 @@ test("timeouts and serialization failures do not poison later requests", async (
 	await expect(client.request(circular)).rejects.toThrow();
 	expect((await client.request({ method: "echo" })).ok).toBe(true);
 });
+test("a timed-out blocked SDK process is replaced before later requests", async () => {
+	const client = new JsonlWorker({
+		name: "Blocked fixture",
+		python: process.execPath,
+		args: [
+			"-e",
+			`require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+ const r=JSON.parse(line);
+ if(r.method==='block')while(true){}
+ console.log(JSON.stringify({id:r.id,ok:true,pid:process.pid}));
+});`,
+		],
+		timeoutMs: 500,
+	});
+	clients.push(client);
+	const first = await client.request({ method: "echo" });
+	const blocked = client.request({ method: "block" }).catch(error => error);
+	const queued = client.request({ method: "echo" }).catch(error => error);
+	expect(await blocked).toBeInstanceOf(Error);
+	expect(await queued).toBeInstanceOf(Error);
+	const restarted = await client.request({ method: "echo" });
+	expect(restarted.ok).toBe(true);
+	expect(restarted.pid).not.toBe(first.pid);
+});
 test("closing rejects pending requests and old exits cannot fail a restarted worker", async () => {
 	const client = transport();
 	const pending = client.request({ method: "hang" });
@@ -68,6 +108,43 @@ test("unexpected exit rejects requests and permits restart", async () => {
 	await expect(client.request({ method: "exit" })).rejects.toThrow("exited");
 	expect((await client.request({ method: "echo" })).ok).toBe(true);
 });
+test.skipIf(process.platform === "win32")(
+	"SDK disposal escalates when its retired worker ignores SIGTERM",
+	async () => {
+		const client = new JsonlWorker({
+			name: "Stubborn fixture",
+			python: process.execPath,
+			args: [
+				"-e",
+				`process.on('SIGTERM',()=>{});
+setInterval(()=>{},1000);
+require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+ const r=JSON.parse(line);
+ console.log(JSON.stringify({id:r.id,ok:true,pid:process.pid}));
+});`,
+			],
+		});
+		clients.push(client);
+		const response = await client.request({ method: "echo" });
+		const pid = Number(response.pid);
+		const alive = () => {
+			try {
+				process.kill(pid, 0);
+				return true;
+			} catch {
+				return false;
+			}
+		};
+		try {
+			client.close();
+			const deadline = performance.now() + 3500;
+			while (alive() && performance.now() < deadline) await Bun.sleep(20);
+			expect(alive()).toBe(false);
+		} finally {
+			if (alive()) process.kill(pid, "SIGKILL");
+		}
+	},
+);
 test("Memoriam initializes every generation before sending domain payloads", async () => {
 	const client = new MemoriamWorker({
 		python: process.execPath,

@@ -1,11 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import type { AgentConfig } from "@logician/log-core";
 import type { RuntimeEvent } from "@logician/log-core/events";
+import { AgentRuntime } from "../../application/agent-runtime.ts";
 import {
 	RuntimeConfiguration,
 	type RuntimeSettingsSession,
 	type RuntimeSettingsTools,
-} from "../../application/services/runtime-configuration.ts";
+} from "../../application/configuration/runtime-configuration.ts";
+import type { RuntimeSettingsPatch } from "../../application/types.ts";
 
 class FakeSession implements RuntimeSettingsSession {
 	patches: Partial<AgentConfig>[] = [];
@@ -49,7 +51,7 @@ class FakeMemoriam {
 	}
 }
 
-function createRuntimeConfiguration() {
+function createRuntimeConfiguration(hasSession = true) {
 	const config = {
 		baseUrl: "http://localhost",
 		model: "test",
@@ -57,6 +59,7 @@ function createRuntimeConfiguration() {
 		cwd: "/tmp",
 		maxIterations: 3,
 	} as AgentConfig;
+	const compaction = { enabled: true };
 	const session = new FakeSession();
 	const tools = new FakeTools();
 	const memoriam = new FakeMemoriam();
@@ -69,7 +72,7 @@ function createRuntimeConfiguration() {
 		backend: {
 			setDefaultThinkingLevel: level => backendLevels.push(level),
 		},
-		session: () => session,
+		session: () => (hasSession ? session : null),
 		sessionId: () => "session-1",
 		tools,
 		interactions: { mode: "acceptEdits" },
@@ -85,9 +88,11 @@ function createRuntimeConfiguration() {
 		setReasoner: () => {},
 		emit: event => events.push(event),
 		postEditDiagnostics: true,
+		compaction,
 	});
 	return {
 		runtime,
+		compaction,
 		config,
 		session,
 		tools,
@@ -207,4 +212,131 @@ test("RTK setting changes affect bash calls in an already-created session", asyn
 		else process.env.PATH = originalPath;
 		rmSync(root, { recursive: true, force: true });
 	}
+});
+
+test("compaction toggles update core policy and the replacement-session snapshot", () => {
+	const state = createRuntimeConfiguration();
+	state.runtime.update({ proactiveCompactionEnabled: false });
+	expect(state.session.patches).toContainEqual({
+		proactiveCompactionEnabled: false,
+	});
+	expect(state.session.autoCompaction).toEqual([false]);
+	expect(state.compaction.enabled).toBe(false);
+	state.runtime.update({ proactiveCompactionEnabled: true });
+	expect(state.session.patches).toContainEqual({
+		proactiveCompactionEnabled: true,
+	});
+	expect(state.compaction.enabled).toBe(true);
+});
+
+test("invalid mixed settings patches have no configuration or capability side effects", () => {
+	for (const invalid of [
+		{ maxIterations: 0 },
+		{ inferenceMode: "missing" },
+		{ reasonerId: "missing" },
+		{ temperature: Number.NaN },
+		{ guardsEnabled: "off" },
+		{ unknownSetting: true },
+		{ guardMode: "yes" },
+		{ thinkingLevel: null },
+		{ maxTokens: Infinity },
+	]) {
+		const state = createRuntimeConfiguration();
+		const before = { ...state.config };
+		const patch = {
+			thinkingLevel: "high",
+			temperature: 0.2,
+			memoriamEnabled: false,
+			...invalid,
+		} as unknown as RuntimeSettingsPatch;
+		expect(() => state.runtime.update(patch)).toThrow();
+		expect(state.config).toEqual(before);
+		expect(state.session.patches).toEqual([]);
+		expect(state.session.thinkingLevels).toEqual([]);
+		expect(state.backendLevels).toEqual([]);
+		expect(state.memoriam.enabled).toBe(true);
+		expect(state.events).toEqual([]);
+		expect(state.tools.graphician).toEqual([]);
+	}
+});
+
+test("runtime settings validation precedes all public update propagation", async () => {
+	const runtime = new AgentRuntime({
+		baseUrl: "http://127.0.0.1:1",
+		model: "test",
+		runtimeHooksEnabled: false,
+		tools: [
+			{
+				name: "noop",
+				description: "test",
+				parameters: { type: "object", properties: {} },
+				execute: async () => "ok",
+			},
+		],
+	});
+	try {
+		const before = runtime.getSettingsData();
+		expect(() =>
+			runtime.updateSettings({ temperature: 0.2, maxIterations: 0 }),
+		).toThrow();
+		expect(runtime.getSettingsData()).toEqual(before);
+		runtime.updateSettings({
+			temperature: 0.2,
+			maxIterations: 4,
+			executionProfile: "autonomous",
+		});
+		expect(runtime.getSettingsData()).toEqual(
+			expect.objectContaining({
+				temperature: 0.2,
+				maxIterations: 4,
+				executionProfile: "autonomous",
+			}),
+		);
+	} finally {
+		await runtime.stop();
+	}
+});
+
+test("steering interruption updates runtime state before and after session creation", () => {
+	for (const hasSession of [false, true]) {
+		const state = createRuntimeConfiguration(hasSession);
+		for (const enabled of [true, false]) {
+			state.runtime.update({ steeringInterrupt: enabled });
+			expect(state.config.steeringInterrupt).toBe(enabled);
+			if (hasSession) {
+				expect(state.session.patches.at(-1)).toEqual({
+					steeringInterrupt: enabled,
+				});
+			} else {
+				expect(state.session.patches).toEqual([]);
+			}
+		}
+	}
+});
+
+test("contradictory guard controls reject before any settings mutation", () => {
+	for (const patch of [
+		{ guardMode: "on", guardsEnabled: false },
+		{ guardMode: "off", guardsEnabled: true },
+		{ guardMode: "auto", guardsEnabled: true },
+		{ guardMode: "auto", guardsEnabled: false },
+	] as const) {
+		const state = createRuntimeConfiguration();
+		const before = { ...state.config };
+		expect(() => state.runtime.update({ temperature: 0.2, ...patch })).toThrow(
+			"conflict",
+		);
+		expect(state.config).toEqual(before);
+		expect(state.session.patches).toEqual([]);
+	}
+});
+
+test("matching guard controls and undefined legacy values remain accepted", () => {
+	const state = createRuntimeConfiguration();
+	state.runtime.update({ guardMode: "on", guardsEnabled: true });
+	expect(state.config.guardsEnabled).toBe(true);
+	state.runtime.update({ guardMode: "off", guardsEnabled: false });
+	expect(state.config.guardsEnabled).toBe(false);
+	state.runtime.update({ guardMode: "auto", guardsEnabled: undefined });
+	expect(state.config.guardsEnabled).toBeUndefined();
 });

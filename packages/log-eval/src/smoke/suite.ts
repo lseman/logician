@@ -8,6 +8,7 @@ import {
 } from "../execution/runner.ts";
 import { buildReport } from "../reporting/report.ts";
 import { startScriptedProvider } from "./provider.ts";
+import { smokeRequestErrors } from "./request-contract.ts";
 import { SMOKE_SCENARIOS, type SmokeScenario } from "./scenarios.ts";
 
 export async function runHarnessSmoke(
@@ -20,6 +21,7 @@ export async function runHarnessSmoke(
 		expectedPass: boolean;
 		matched: boolean;
 		checks: Record<string, boolean>;
+		requestErrors: string[];
 		providerCalls: number;
 		maxInputCharacters: number;
 		trial: EvalTrial;
@@ -127,7 +129,9 @@ export async function runHarnessSmoke(
 					| Array<{ role?: string; content?: unknown }>
 					| undefined
 			)?.at(-1);
+			const requestErrors = smokeRequestErrors(provider.requests);
 			const checks = {
+				requestContract: requestErrors.length === 0,
 				expectedOutcome: trial.environmentGradedPass === scenario.expectedPass,
 				continuationPolicy:
 					!scenario.truncateFirstResponse ||
@@ -182,6 +186,7 @@ export async function runHarnessSmoke(
 				),
 				trial,
 				...{ checks },
+				requestErrors,
 			});
 		} finally {
 			provider.stop();

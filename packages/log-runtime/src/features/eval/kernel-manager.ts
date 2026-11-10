@@ -1,13 +1,25 @@
 // ── Eval Kernel Manager ──────────────────────────────────────────────────────
 // Manages persistent Python and JS kernel subprocesses with JSON-lines protocol.
 // Each kernel maintains state across calls (imports, variables, etc.).
-// Fail-open: if a kernel is unavailable, returns an error message.
+// An unavailable interpreter returns an explicit evaluation error.
 
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { killProcessTree } from "../../utilities/process-scope.ts";
+import {
+	EvaluationAdmission,
+	EvaluationAdmissionError,
+	EvaluationCancelled,
+} from "./evaluation-admission.ts";
+import {
+	KernelDiagnostics,
+	KernelFrameDecoder,
+	type KernelResponse,
+} from "./kernel-protocol.ts";
+import { JS_KERNEL_SCRIPT, PYTHON_KERNEL_SCRIPT } from "./kernel-scripts.ts";
 
 // ── Config ───────────────────────────────────────────────────────────────────
 
@@ -15,6 +27,8 @@ export interface EvalKernelConfig {
 	pythonPath?: string;
 	jsPath?: string;
 	maxConcurrent?: number;
+	/** Maximum waiting evaluations per language (default 32). */
+	maxQueued?: number;
 	defaultTimeoutMs?: number;
 	cwd?: string;
 }
@@ -26,13 +40,6 @@ interface PendingRequest {
 	resolve: (value: EvalResult) => void;
 	reject: (reason: Error) => void;
 	timer: ReturnType<typeof setTimeout>;
-}
-
-interface KernelResponse {
-	id: string;
-	status: "success" | "error" | "timeout";
-	output?: string;
-	error?: string;
 }
 
 export interface EvalResult {
@@ -55,173 +62,6 @@ const DEFAULT_JS = "bun";
 const DEFAULT_MAX_CONCURRENT = 4;
 const DEFAULT_TIMEOUT_MS = 30_000;
 
-function parseResponse(line: string): KernelResponse | undefined {
-	try {
-		const parsed = JSON.parse(line.trim());
-		if (
-			parsed &&
-			typeof parsed.id === "string" &&
-			typeof parsed.status === "string"
-		) {
-			return parsed as KernelResponse;
-		}
-	} catch {
-		// not JSON
-	}
-	return undefined;
-}
-
-// Python kernel: persistent loop reading JSON code from stdin
-const PYTHON_KERNEL_SCRIPT = `
-import sys, os, json, io
-
-os.environ["PYTHONSTARTUP"] = ""
-
-G = {"__name__": "__main__", "__builtins__": __builtins__}
-
-def process_request(code, request_id):
-    try:
-        old_stdout = sys.stdout
-        sys.stdout = io.StringIO()
-        try:
-            exec(code, G)
-            output = sys.stdout.getvalue()
-        finally:
-            sys.stdout = old_stdout
-        return json.dumps({"id": request_id, "status": "success", "output": output or ""})
-    except Exception as e:
-        return json.dumps({"id": request_id, "status": "error", "error": str(e)})
-
-while True:
-    line = sys.stdin.readline()
-    if not line:
-        break
-    line = line.strip()
-    if not line:
-        continue
-    try:
-        req = json.loads(line)
-        rid = req.get("id", "")
-        code = req.get("code", "")
-        reset = req.get("reset", False)
-        if reset:
-            for k in list(G.keys()):
-                if not k.startswith('_') and k not in {'__name__', '__builtins__'}:
-                    del G[k]
-            G["__name__"] = "__main__"
-        sys.stdout.write(process_request(code, rid) + "\\n")
-        sys.stdout.flush()
-    except json.JSONDecodeError:
-        sys.stdout.write(json.dumps({"id": "", "status": "error", "error": "Invalid JSON"}) + "\\n")
-        sys.stdout.flush()
-    except Exception as e:
-        sys.stdout.write(json.dumps({"id": "", "status": "error", "error": str(e)}) + "\\n")
-        sys.stdout.flush()
-`;
-
-// JS kernel: persistent eval loop using Bun Web Streams
-// SECURITY: uses eval() (not new Function) so user code runs in module scope,
-// NOT globalThis scope. In Bun, module-scoped eval cannot access process,
-// require, or other Node globals that live on globalThis.
-const JS_KERNEL_SCRIPT = `
-const encoder = new TextEncoder();
-const decoder = new TextDecoder();
-
-async function* readLines(stream) {
-    let buffer = '';
-    for await (const chunk of stream) {
-        buffer += decoder.decode(chunk, { stream: true });
-        const lines = buffer.split('\\n');
-        buffer = lines.pop() || '';
-        for (const line of lines) yield line;
-    }
-    if (buffer) yield buffer;
-}
-
-function processRequest(code, requestId) {
-    try {
-        const parts = [];
-        const orig = { log: console.log, warn: console.warn, err: console.error };
-        const capture = (...a) => parts.push(a.map(x => typeof x === 'object' ? JSON.stringify(x, null, 2) : String(x)).join(' '));
-        console.log = capture; console.warn = capture; console.error = capture;
-
-        // Helpers created per-request so print() closes over the parts array via closure.
-        const _omp = {
-            display(value) {
-                if (typeof value === 'object' && value !== null) {
-                    return JSON.stringify(value, null, 2);
-                }
-                return String(value);
-            },
-            print(...args) {
-                parts.push(args.map(x => typeof x === 'object' ? JSON.stringify(x, null, 2) : String(x)).join(' '));
-            },
-            read(path) {
-                return Bun.file(path).text();
-            },
-            write(path, content) {
-                return Bun.write(path, content);
-            },
-            completion(prompt, schema) {
-                return JSON.stringify({ prompt, schema });
-            },
-            wait(handles) {
-                return JSON.stringify({ handles });
-            },
-            budget() {
-                return JSON.stringify({ elapsed: performance.now(), tokens: 0 });
-            },
-        };
-
-        // SECURITY: override globalThis.process and globalThis.require
-        const savedProcess = globalThis.process;
-        const savedRequire = globalThis.require;
-        globalThis.process = new Proxy(Object.create(null), { get(_t, p) { return undefined; } });
-        globalThis.require = function _nope() { throw new Error('require is not available'); };
-        try {
-            const fn = new Function('process', 'require', '_omp', 'try { ' + code + ' } catch(e) { throw e; }');
-            fn(globalThis.process, globalThis.require, _omp);
-            return JSON.stringify({ id: requestId, status: 'success', output: parts.join('\\n') || '' });
-        } catch (e) {
-            return JSON.stringify({ id: requestId, status: 'error', error: e.message || String(e) });
-        } finally {
-            globalThis.process = savedProcess;
-            globalThis.require = savedRequire;
-            console.log = orig.log; console.warn = orig.warn; console.error = orig.err;
-        }
-    } catch (e) {
-        return JSON.stringify({ id: requestId, status: 'error', error: e.message || String(e) });
-    }
-}
-
-(async () => {
-    for await (const line of readLines(process.stdin)) {
-        const t = line.trim();
-        if (!t) continue;
-        try {
-            const req = JSON.parse(t);
-            const rid = req.id || '';
-            const code = req.code || '';
-            const reset = req.reset || false;
-            if (reset) {
-                // Clear global variables but keep builtins
-                const keys = Object.keys(globalThis);
-                for (const k of keys) {
-                    if (!k.startsWith('_') && !Object.hasOwnProperty.call(globalThis, k)) {
-                        delete globalThis[k];
-                    }
-                }
-                process.stdout.write(JSON.stringify({ id: rid, status: 'success', output: '// state reset\\n' }) + '\\n');
-            } else {
-                process.stdout.write(processRequest(code, rid) + '\\n');
-            }
-        } catch (e) {
-            process.stdout.write(JSON.stringify({ id: '', status: 'error', error: e.message }) + '\\n');
-        }
-    }
-})();
-`;
-
 // ── Generic Kernel (shared Python/JS logic) ──────────────────────────────────
 
 abstract class BaseKernel {
@@ -234,7 +74,12 @@ abstract class BaseKernel {
 	private maxConcurrent: number;
 	private timeoutMs: number;
 	protected cwd: string;
-	private stdoutBuffer = "";
+	private decoder = new KernelFrameDecoder();
+	private diagnostics = new KernelDiagnostics();
+	private starting?: Promise<boolean>;
+	private stopping?: Promise<void>;
+	private processClosed?: Promise<void>;
+	private lifecycleVersion = 0;
 
 	constructor(
 		protected readonly pythonPath: string,
@@ -254,27 +99,74 @@ abstract class BaseKernel {
 		scriptPath: string,
 	): ChildProcessWithoutNullStreams;
 
-	private processLine(line: string): void {
-		const resp = parseResponse(line);
+	private processResponse(resp: KernelResponse): void {
 		if (resp && this.pending.has(resp.id)) {
 			// biome-ignore lint/style/noNonNullAssertion: safe after has() check
 			const { resolve, timer } = this.pending.get(resp.id)!;
 			clearTimeout(timer);
 			this.pending.delete(resp.id);
+			const raw = this.diagnostics.take();
+			const diagnostic = [
+				resp.stderr ? `[stderr]\n${resp.stderr}` : "",
+				raw ? `[kernel stderr]\n${raw}` : "",
+			]
+				.filter(Boolean)
+				.join("\n");
 			if (resp.status === "success")
-				resolve({ status: "success", output: resp.output ?? "" });
+				resolve({
+					status: "success",
+					output: [resp.output, diagnostic].filter(Boolean).join("\n"),
+				});
 			else if (resp.status === "error")
 				resolve({
 					status: "error",
 					output: "",
-					error: resp.error ?? "Unknown",
+					error: [resp.error ?? "Unknown", diagnostic]
+						.filter(Boolean)
+						.join("\n"),
 				});
 			else resolve({ status: "timeout", output: "", error: "timed out" });
 		}
 	}
 
-	async start(): Promise<boolean> {
+	private failProtocol(error: unknown): void {
+		const pending = [...this.pending.values()];
+		this.pending.clear();
+		for (const request of pending) clearTimeout(request.timer);
+		void this.stop().then(
+			() => {
+				for (const request of pending)
+					request.reject(
+						error instanceof Error ? error : new Error(String(error)),
+					);
+			},
+			error => {
+				for (const request of pending) request.reject(error);
+			},
+		);
+	}
+
+	start(): Promise<boolean> {
+		if (this.starting) return this.starting;
+		const work = this.startKernel();
+		this.starting = work;
+		const clearStarting = () => {
+			if (this.starting === work) this.starting = undefined;
+		};
+		void work.then(clearStarting, clearStarting);
+		return work;
+	}
+
+	private async startKernel(): Promise<boolean> {
+		if (this.stopping) return false;
 		if (this.launched) return this.available;
+		let version = this.lifecycleVersion;
+		if (this.process) {
+			const closing = this.stop();
+			version = this.lifecycleVersion;
+			await closing;
+		}
+		if (version !== this.lifecycleVersion) return false;
 		const script = this.getKernelScript();
 
 		try {
@@ -285,19 +177,35 @@ abstract class BaseKernel {
 			this.scriptPath = scriptPath;
 
 			this.process = this.spawnProcess(scriptPath);
+			const child = this.process;
+			this.processClosed = new Promise(resolve =>
+				child.once("close", () => resolve()),
+			);
+			child.stdin.on("error", error => {
+				if (this.process !== child) return;
+				this.available = false;
+				this.launched = false;
+				for (const { reject, timer } of this.pending.values()) {
+					clearTimeout(timer);
+					reject(new Error(`kernel input error: ${error.message}`));
+				}
+				this.pending.clear();
+			});
+			this.decoder = new KernelFrameDecoder();
+			this.diagnostics = new KernelDiagnostics();
 
-			// Raw stdout buffering
 			this.process.stdout.on("data", (data: Buffer | string) => {
-				const text = typeof data === "string" ? data : data.toString("utf8");
-				this.stdoutBuffer += text;
-				const lines = this.stdoutBuffer.split("\n");
-				this.stdoutBuffer = lines.pop() ?? "";
-				for (const line of lines) this.processLine(line);
+				if (this.process !== child) return;
+				try {
+					for (const response of this.decoder.push(data))
+						this.processResponse(response);
+				} catch (error) {
+					this.failProtocol(error);
+				}
 			});
 
 			this.process.stderr.on("data", (data: Buffer | string) => {
-				const err = typeof data === "string" ? data : data.toString("utf8");
-				if (err.trim()) console.error(`[kernel stderr] ${err.trim()}`);
+				if (this.process === child) this.diagnostics.append(data);
 			});
 
 			this.process.on("error", err => {
@@ -309,15 +217,24 @@ abstract class BaseKernel {
 				this.pending.clear();
 			});
 
-			this.process.on("exit", (code, signal) => {
+			this.process.on("close", (code, signal) => {
+				if (this.process !== child) return;
+				this.launched = false;
 				this.available = false;
-				if (this.stdoutBuffer.trim()) {
-					this.processLine(this.stdoutBuffer.trim());
-					this.stdoutBuffer = "";
+				try {
+					const response = this.decoder.finish();
+					if (response) this.processResponse(response);
+				} catch (error) {
+					this.failProtocol(error);
+					return;
 				}
 				for (const { reject, timer } of this.pending.values()) {
 					clearTimeout(timer);
-					reject(new Error(`kernel exited (code:${code}, signal:${signal})`));
+					reject(
+						new Error(
+							`kernel exited (code:${code}, signal:${signal})${this.diagnostics.text() ? `\n[kernel stderr]\n${this.diagnostics.text()}` : ""}`,
+						),
+					);
 				}
 				this.pending.clear();
 			});
@@ -340,14 +257,14 @@ abstract class BaseKernel {
 				);
 			});
 
+			if (this.process !== child) return false;
 			this.launched = true;
 			this.available = true;
 			return true;
 		} catch {
 			this.launched = false;
 			this.available = false;
-			this.process?.kill("SIGKILL");
-			this.process = null;
+			await this.stop();
 			return false;
 		}
 	}
@@ -380,11 +297,15 @@ abstract class BaseKernel {
 			const timer = setTimeout(() => {
 				if (this.pending.has(id)) {
 					this.pending.delete(id);
-					resolve({
-						status: "timeout",
-						output: "",
-						error: `timed out after ${to}ms`,
-					});
+					void this.stop().then(
+						() =>
+							resolve({
+								status: "timeout",
+								output: "",
+								error: `timed out after ${to}ms; kernel state was reset`,
+							}),
+						reject,
+					);
 				}
 			}, to);
 
@@ -411,30 +332,35 @@ abstract class BaseKernel {
 		};
 	}
 
-	async stop(): Promise<void> {
-		for (const { reject, timer } of this.pending.values()) {
-			clearTimeout(timer);
-			reject(new Error("stopped"));
-		}
-		this.pending.clear();
-		this.process?.stdin?.destroy();
-		this.process?.kill("SIGTERM");
+	stop(): Promise<void> {
+		this.lifecycleVersion++;
+		if (this.stopping) return this.stopping;
+		const child = this.process;
+		const closed = this.processClosed;
+		const scriptPath = this.scriptPath;
 		this.process = null;
+		this.processClosed = undefined;
+		this.scriptPath = null;
 		this.launched = false;
 		this.available = false;
-		// Cleanup temp file
-		if (this.scriptPath) {
-			try {
-				rmSync(this.scriptPath, { force: true });
-				rmSync(join(this.scriptPath, ".."), {
-					recursive: true,
-					force: true,
-				});
-			} catch {
-				/* ignore */
-			}
-			this.scriptPath = null;
+		for (const { reject, timer } of this.pending.values()) {
+			clearTimeout(timer);
+			reject(new Error("kernel stopped; state was reset"));
 		}
+		this.pending.clear();
+		const work = (async () => {
+			child?.stdin.destroy();
+			if (child?.pid) killProcessTree(child.pid);
+			await closed;
+			if (scriptPath)
+				rmSync(join(scriptPath, ".."), { recursive: true, force: true });
+		})();
+		this.stopping = work;
+		const clearStopping = () => {
+			if (this.stopping === work) this.stopping = undefined;
+		};
+		void work.then(clearStopping, clearStopping);
+		return work;
 	}
 }
 
@@ -456,6 +382,7 @@ class PythonKernel extends BaseKernel {
 			["-c", this.getKernelScript()],
 			{
 				stdio: ["pipe", "pipe", "pipe"],
+				detached: process.platform !== "win32",
 				cwd: this.cwd,
 				env: { ...process.env, PYTHONUNBUFFERED: "1" },
 			},
@@ -478,6 +405,7 @@ class JSKernel extends BaseKernel {
 	protected spawnProcess(scriptPath: string): ChildProcessWithoutNullStreams {
 		return spawn(this.jsPath ?? DEFAULT_JS, [scriptPath], {
 			stdio: ["pipe", "pipe", "pipe"],
+			detached: process.platform !== "win32",
 			cwd: this.cwd,
 		});
 	}
@@ -495,6 +423,7 @@ export interface KernelManager {
 		code: string;
 		timeoutMs?: number;
 		reset?: boolean;
+		signal?: AbortSignal;
 	}): Promise<EvalResult>;
 	pythonState(): KernelState;
 	jsState(): KernelState;
@@ -515,14 +444,89 @@ export function createKernelManager(
 		config,
 	);
 
-	async function lazyEval(options: {
-		language: "python" | "js";
-		code: string;
-		timeoutMs?: number;
-		reset?: boolean;
-	}): Promise<EvalResult> {
+	type EvalOptions = Parameters<KernelManager["eval"]>[0];
+	const queues = {
+		python: new EvaluationAdmission(
+			config.maxConcurrent ?? DEFAULT_MAX_CONCURRENT,
+			config.maxQueued ?? 32,
+		),
+		js: new EvaluationAdmission(
+			config.maxConcurrent ?? DEFAULT_MAX_CONCURRENT,
+			config.maxQueued ?? 32,
+		),
+	};
+	async function lazyEval(options: EvalOptions): Promise<EvalResult> {
+		if (options.language !== "python" && options.language !== "js")
+			return {
+				status: "error",
+				output: "",
+				error: "Evaluation language must be python or js",
+			};
+		const timeoutMs =
+			options.timeoutMs ?? config.defaultTimeoutMs ?? DEFAULT_TIMEOUT_MS;
+		if (
+			!Number.isSafeInteger(timeoutMs) ||
+			timeoutMs < 1 ||
+			timeoutMs > 2_147_483_647
+		)
+			return {
+				status: "error",
+				output: "",
+				error:
+					"Evaluation timeout must be a positive integer up to 2147483647ms",
+			};
+		try {
+			return await queues[options.language].run(
+				signal => evaluateKernel({ ...options, signal }),
+				{ signal: options.signal, timeoutMs },
+			);
+		} catch (error) {
+			if (error instanceof EvaluationCancelled)
+				return {
+					status: error.timedOut ? "timeout" : "error",
+					output: "",
+					error: `${error.message}${error.admitted ? "; kernel state was reset" : " before execution"}`,
+				};
+			if (error instanceof EvaluationAdmissionError)
+				return { status: "error", output: "", error: error.message };
+			throw error;
+		}
+	}
+	async function evaluateKernel(options: EvalOptions): Promise<EvalResult> {
 		const k = options.language === "python" ? python : js;
-		return k.eval(options.code, options.timeoutMs, options.reset);
+		const signal = options.signal;
+		if (signal?.aborted)
+			return {
+				status: "error",
+				output: "",
+				error: "Evaluation aborted before execution",
+			};
+		let stopping: Promise<void> | undefined;
+		const abort = () => {
+			stopping ??= k.stop();
+			void stopping.catch(() => {});
+		};
+		signal?.addEventListener("abort", abort, { once: true });
+		try {
+			let result: EvalResult;
+			try {
+				result = await k.eval(options.code, options.timeoutMs, options.reset);
+			} catch (error) {
+				if (!signal?.aborted) throw error;
+				result = { status: "error", output: "" };
+			}
+			if (signal?.aborted) {
+				await stopping;
+				return {
+					status: "error",
+					output: "",
+					error: "Evaluation aborted; kernel state was reset",
+				};
+			}
+			return result;
+		} finally {
+			signal?.removeEventListener("abort", abort);
+		}
 	}
 
 	return {
@@ -532,8 +536,13 @@ export function createKernelManager(
 		pythonState: () => python.state,
 		jsState: () => js.state,
 		stop: async () => {
-			await python.stop();
-			await js.stop();
+			await Promise.all([queues.python.close(), queues.js.close()]);
+			const results = await Promise.allSettled([python.stop(), js.stop()]);
+			const errors = results.flatMap(result =>
+				result.status === "rejected" ? [result.reason] : [],
+			);
+			if (errors.length)
+				throw new AggregateError(errors, "Kernel shutdown failed");
 		},
 	};
 }

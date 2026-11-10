@@ -63,11 +63,20 @@ export default withMermaid(
 					items: [
 						{ text: "System Overview", link: "/architecture/overview" },
 						{ text: "Agent Loop", link: "/architecture/agent-loop" },
+						{ text: "Provider Requests", link: "/architecture/providers" },
+						{
+							text: "Evaluation Kernels",
+							link: "/architecture/evaluation-kernels",
+						},
 						{ text: "Hook System", link: "/architecture/hooks" },
 						{ text: "Session Persistence", link: "/architecture/sessions" },
 						{ text: "Durability & Recovery", link: "/architecture/run-kernel" },
 						{ text: "Evolving Memory", link: "/architecture/evolving-memory" },
 						{ text: "Runtime Decisions", link: "/architecture/modernization" },
+						{
+							text: "Modernization Status",
+							link: "/architecture/modernization-status",
+						},
 					],
 				},
 				{

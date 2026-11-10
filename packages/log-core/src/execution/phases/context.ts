@@ -9,6 +9,7 @@ import type {
 import { estimateChatPayloadTokens } from "../../providers/messages.ts";
 import { compactLoopContext } from "../context/compaction.ts";
 import { withSystemPrompt } from "../messages.ts";
+import { checkRunAbort } from "./outcomes.ts";
 import { intervene } from "./support.ts";
 import { CONTINUE, type PhaseOutcome, type TurnContext } from "./types.ts";
 
@@ -71,6 +72,8 @@ export async function manageContextBudget(
 					targetTokens: Math.floor(effectiveContextWindow * 0.75),
 				},
 			);
+			const abort = await checkRunAbort(ctx);
+			if (abort.kind !== "continue") return abort;
 			if (compacted.changed) {
 				ctx.messages = withSystemPrompt(
 					ctx.context.systemPrompt,

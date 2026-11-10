@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { createAgentConfig } from "../../application/services/agent-config-factory.ts";
+import { createAgentConfig } from "../../application/configuration/agent-config-factory.ts";
 
 function createConfig(overrides: Record<string, unknown> = {}) {
 	const onPermissionRequest = async () => "allow" as const;

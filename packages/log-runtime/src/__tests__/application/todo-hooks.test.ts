@@ -2,8 +2,10 @@ import { test } from "bun:test";
 import assert from "node:assert/strict";
 import type { LLMBackend } from "@logician/log-core";
 import { AgentSession } from "@logician/log-core/session";
-import { createTodoHooks } from "../../application/services/todo-hooks.ts";
-import { TodoTracker } from "../../application/todo-tracker.ts";
+import { createTodoHooks } from "../../application/tasks/todo-hooks.ts";
+import { TodoTracker } from "../../application/tasks/todo-tracker.ts";
+import { TaskStore } from "../../features/tasks/state.ts";
+import { createTodoTool } from "../../features/tasks/todo.ts";
 
 function tracker(steer: (text: string) => void = () => {}) {
 	return new TodoTracker({
@@ -190,4 +192,228 @@ test("disabled todo configuration removes the tool from the default execution ta
 		),
 		true,
 	);
+});
+
+test("rejected todo operations reach the harness as failures and preserve mutation reminders", async () => {
+	const store = new TaskStore();
+	const tool = createTodoTool(store);
+	await tool.execute(
+		{ op: "init", items: [{ phase: "work", items: ["implement"] }] },
+		{},
+	);
+	const owner = tracker();
+	owner.setPhases([
+		{ name: "work", tasks: [{ content: "implement", status: "pending" }] },
+	]);
+	const errors: Array<boolean | undefined> = [];
+	const backend: LLMBackend = {
+		model: "test",
+		withModel: () => backend,
+		remote: async () => ({ summary: "unused", preserveData: {} }),
+		generate: async () => {
+			for (let index = 0; index < 12; index++)
+				owner.onMutatingToolResult("write");
+			return {
+				content: "",
+				toolCalls: [
+					{
+						id: "invalid",
+						name: "todo",
+						arguments: JSON.stringify({ op: "done", task: "missing" }),
+					},
+				],
+				stopReason: "stop",
+			};
+		},
+	};
+	const session = new AgentSession({
+		backend,
+		maxIterations: 1,
+		config: {
+			baseUrl: "http://fake",
+			model: "test",
+			executionProfile: "minimal",
+			runtimeHooksEnabled: false,
+			proactiveCompactionEnabled: false,
+			tools: [tool],
+			hooks: createTodoHooks(owner, () => {}, undefined),
+		},
+	});
+	session.observe({
+		event: event => {
+			if (event.type === "tool_execution_end") errors.push(event.isError);
+		},
+	});
+	await session.prompt("implement the feature");
+	assert.deepEqual(errors, [true]);
+	assert.equal(store.getTasks()[0].tasks[0].status, "pending");
+	assert.ok(
+		owner.createMidRunNudge(),
+		"failed todo must not reset mutation progress budget",
+	);
+});
+
+test("successful todo views do not trigger Auto recovery from task failure vocabulary", async () => {
+	const store = new TaskStore();
+	const tool = createTodoTool(store);
+	await tool.execute(
+		{
+			op: "init",
+			items: [{ phase: "Error handling", items: ["Investigate failed tests"] }],
+		},
+		{},
+	);
+	await tool.execute(
+		{
+			op: "done",
+			task: "Investigate failed tests",
+			note: "Reviewed failure cases",
+		},
+		{},
+	);
+	const owner = tracker();
+	owner.setPhases([
+		{
+			name: "Error handling",
+			tasks: [{ content: "Investigate failed tests", status: "completed" }],
+		},
+	]);
+	let calls = 0;
+	const modes: string[] = [];
+	const backend: LLMBackend = {
+		model: "test",
+		withModel: () => backend,
+		remote: async () => ({ summary: "unused", preserveData: {} }),
+		generate: async () =>
+			++calls < 3
+				? {
+						content: "",
+						toolCalls: [
+							{
+								id: String(calls),
+								name: "todo",
+								arguments: JSON.stringify({ op: "view" }),
+							},
+						],
+						stopReason: "stop",
+					}
+				: { content: "done", toolCalls: [], stopReason: "stop" },
+	};
+	const session = new AgentSession({
+		backend,
+		maxIterations: 3,
+		config: {
+			baseUrl: "http://fake",
+			model: "test",
+			inferenceMode: "auto",
+			executionProfile: "minimal",
+			runtimeHooksEnabled: false,
+			proactiveCompactionEnabled: false,
+			tools: [tool],
+			hooks: createTodoHooks(owner, () => {}, undefined),
+		},
+	});
+	session.observe({
+		event: event => {
+			if (event.type === "inference_mode_selected" && event.effectiveMode)
+				modes.push(event.effectiveMode);
+		},
+	});
+	await session.prompt("inspect task progress");
+	assert.equal(calls, 3);
+	assert.deepEqual(
+		session.messages
+			.filter(message => message.role === "tool")
+			.map(message => message.isError),
+		[false, false],
+	);
+	assert.ok(modes.includes("instruct-coding"));
+	assert.equal(modes.includes("thinking-coding"), false);
+});
+
+for (const kind of ["stop", "tool"] as const) {
+	test(`cancelled ${kind} host callbacks cannot dispatch late todo policy actions`, async () => {
+		const steered: string[] = [];
+		const owner = tracker(text => {
+			steered.push(text);
+		});
+		owner.setPhases([
+			{ name: "Work", tasks: [{ content: "Task", status: "pending" }] },
+		]);
+		for (let index = 0; index < 12; index++)
+			owner.onMutatingToolResult("write");
+		const entered = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		const wait = async () => {
+			entered.resolve();
+			await release.promise;
+			return undefined;
+		};
+		const hooks = createTodoHooks(
+			owner,
+			() => {},
+			kind === "stop" ? { shouldStopAfterTurn: wait } : { afterToolCall: wait },
+		);
+		const parent = new AbortController();
+		const pending =
+			kind === "stop"
+				? hooks?.shouldStopAfterTurn?.(
+						{ messages: [], iteration: 1, hadToolCalls: false },
+						parent.signal,
+					)
+				: hooks?.afterToolCall?.(
+						{
+							toolCall: { id: "write", name: "write", arguments: "{}" },
+							args: {},
+							result: "applied",
+							isError: false,
+							iteration: 1,
+						},
+						parent.signal,
+					);
+		await entered.promise;
+		parent.abort();
+		release.resolve();
+		await pending;
+		assert.deepEqual(steered, []);
+		if (kind === "tool") assert.ok(owner.createMidRunNudge());
+	});
+}
+
+test("mid-run nudges require fresh mutation progress and reset with each prompt", async () => {
+	const steered: string[] = [];
+	const owner = tracker(text => {
+		steered.push(text);
+	});
+	owner.setPhases([
+		{ name: "Work", tasks: [{ content: "Task", status: "pending" }] },
+	]);
+	const hooks = createTodoHooks(owner, () => {}, undefined);
+	const start = {
+		prompt: "implement the feature",
+		messages: [],
+		systemPrompt: "",
+	};
+	await hooks?.beforeAgentStart?.(start);
+	for (let index = 1; index <= 30; index++) {
+		await hooks?.afterToolCall?.({
+			toolCall: { id: String(index), name: "write", arguments: "{}" },
+			args: {},
+			result: "applied",
+			isError: false,
+			iteration: index,
+		});
+		if (index === 12 || index === 13) assert.equal(steered.length, 1);
+	}
+	assert.equal(steered.length, 2);
+	await hooks?.beforeAgentStart?.(start);
+	for (let index = 0; index < 12; index++)
+		await hooks?.afterToolCall?.({
+			toolCall: { id: String(index), name: "write", arguments: "{}" },
+			args: {},
+			result: "applied",
+			isError: false,
+			iteration: index,
+		});
+	assert.equal(steered.length, 3);
 });

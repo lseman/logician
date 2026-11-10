@@ -58,6 +58,7 @@ export async function emitPreCompact(
 	userHook:
 		| ((
 				ctx: BeforeCompactContext,
+				signal?: AbortSignal,
 		  ) =>
 				| Promise<BeforeCompactResult | undefined>
 				| BeforeCompactResult
@@ -65,20 +66,23 @@ export async function emitPreCompact(
 		| undefined,
 	compactCtx?: BeforeCompactContext,
 	pluginLifecycle?: HarnessPluginLifecycle,
+	signal?: AbortSignal,
 ): Promise<BeforeCompactResult | undefined> {
 	let hookResult: BeforeCompactResult | undefined;
 	if (compactCtx) {
 		try {
-			hookResult = await userHook?.(compactCtx);
+			hookResult = await userHook?.(compactCtx, signal);
 		} catch (_e: unknown) {
+			if (signal?.aborted) return undefined;
 			// must not block compaction
 			console.error("[harness-session] emitPreCompact hook failed:", _e);
 		}
 	}
-	if (!hooksEnabled || !pluginLifecycle) return hookResult;
+	if (signal?.aborted || !hooksEnabled || !pluginLifecycle) return hookResult;
 	try {
 		await pluginLifecycle.preCompact({
 			...ctx,
+			signal,
 			compactionReason: compactCtx?.reason,
 			enabled: true,
 			tools: [],
@@ -96,11 +100,13 @@ export async function emitPostCompact(
 	pluginLifecycle?: HarnessPluginLifecycle,
 	reason?: "auto" | "manual",
 	summary?: string,
+	signal?: AbortSignal,
 ): Promise<void> {
 	if (!hooksEnabled || !pluginLifecycle) return;
 	try {
 		await pluginLifecycle.postCompact({
 			...ctx,
+			signal,
 			compactionReason: reason,
 			compactionSummary: summary,
 			enabled: true,

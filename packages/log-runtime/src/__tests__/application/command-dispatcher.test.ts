@@ -1,8 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import type { RuntimeEvent } from "@logician/log-core/events";
-import { CommandDispatcher } from "../../application/services/command-dispatcher.ts";
+import { CommandDispatcher } from "../../application/commands/command-dispatcher.ts";
 
-function createDispatcher() {
+function createDispatcher(
+	promptContent = "Explain this",
+	skillContent = "Review $ARGUMENTS",
+) {
 	const messages: string[] = [];
 	const events: RuntimeEvent[] = [];
 	const errors: unknown[] = [];
@@ -14,7 +17,7 @@ function createDispatcher() {
 				name: "review",
 				displayName: "Review",
 				description: "Review",
-				content: "Review $ARGUMENTS",
+				content: skillContent,
 				filePath: "/tmp/review/SKILL.md",
 				baseDir: "/tmp/review",
 				slashName: "review",
@@ -26,7 +29,7 @@ function createDispatcher() {
 			{
 				name: "explain",
 				description: "Explain",
-				content: "Explain this",
+				content: promptContent,
 				filePath: "/tmp/explain.md",
 				slashName: "explain",
 			},
@@ -62,4 +65,21 @@ describe("CommandDispatcher", () => {
 		expect(state.messages[0]).toContain("Review src/index.ts");
 		expect(state.messages[1]).toBe("Explain this\n\nbriefly");
 	});
+});
+
+test("prompt and skill arguments remain literal replacement text across invocations", async () => {
+	const state = createDispatcher(
+		"Before $ARGUMENTS after $ARGUMENTS",
+		"Review $ARGUMENTS and $ARGUMENTS",
+	);
+	const args = "$& $$ $` $' $ARGUMENTS";
+	expect(state.dispatcher.invokePrompt("explain", args)).toBe(true);
+	expect(state.dispatcher.invokeSkill("review", args)).toBe(true);
+	expect(state.dispatcher.invokePrompt("explain", "next")).toBe(true);
+	expect(state.dispatcher.invokeSkill("review", "next")).toBe(true);
+	await Promise.resolve();
+	expect(state.messages[0]).toBe(`Before ${args} after ${args}`);
+	expect(state.messages[1]).toContain(`Review ${args} and ${args}`);
+	expect(state.messages[2]).toBe("Before next after next");
+	expect(state.messages[3]).toContain("Review next and next");
 });

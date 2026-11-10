@@ -19,6 +19,7 @@ import type {
 	CompactableMessage,
 	Message,
 } from "../contracts/messages.ts";
+import { runCancellableHook } from "../execution/hooks.ts";
 import type { ExtensionRunner } from "../extensions/runner.ts";
 import { KEEP_RECENT_WINDOW_SHARE } from "../hooks/defaults/builtin-hooks.ts";
 import type { LLMBackend } from "../providers/backend.ts";
@@ -42,8 +43,12 @@ export interface SessionCompactorDependencies {
 	extensionRunner: () => ExtensionRunner | undefined;
 	beforeCompact: (
 		context: BeforeCompactContext,
+		signal?: AbortSignal,
 	) => Promise<BeforeCompactResult | undefined>;
-	afterCompact: (completion: CompactionCompletion) => Promise<void>;
+	afterCompact: (
+		completion: CompactionCompletion,
+		signal?: AbortSignal,
+	) => Promise<void>;
 	persistCompaction: (
 		summary: string,
 		tokensBefore: number,
@@ -146,33 +151,54 @@ export class SessionCompactor {
 	async compactDuringRun(
 		messages: CompactableMessage[],
 		options: Parameters<typeof compactToFit>[1],
+		signal?: AbortSignal,
 	): ReturnType<typeof compactToFit> {
+		const { summarize, remoteSummarizer } = options;
 		let completion: CompactionCompletion = { reason: "auto", changed: false };
 		const tokensBefore = estimateCompactionTokens(messages);
+		const unchanged = {
+			messages,
+			tokensBefore,
+			tokensAfter: tokensBefore,
+			changed: false,
+		};
+		if (signal?.aborted) return unchanged;
+		let compactedResult = unchanged;
 		const identity = this.dependencies.identity();
 		const runner = this.dependencies.extensionRunner();
 		try {
-			const before = await this.dependencies.beforeCompact({
-				messages: toMessages(messages),
-				tokensBefore,
-				reason: "auto",
-			});
-			if (before?.cancel)
+			const before = await runCancellableHook(
+				"session before compact",
+				signal,
+				hookSignal =>
+					this.dependencies.beforeCompact(
+						{
+							messages: toMessages(messages),
+							tokensBefore,
+							reason: "auto",
+						},
+						hookSignal,
+					),
+			);
+			if (signal?.aborted || before?.cancel)
 				return {
 					messages,
 					tokensBefore,
 					tokensAfter: tokensBefore,
 					changed: false,
 				};
-			await runner?.emit({
-				type: "session_before_compact",
-				context: {
-					...identity,
-					reason: "auto",
-					tokensBefore,
-					messages: [...messages],
-				},
-			});
+			await runCancellableHook("compaction extension", signal, () =>
+				runner?.emit({
+					type: "session_before_compact",
+					context: {
+						...identity,
+						reason: "auto",
+						tokensBefore,
+						messages: [...messages],
+					},
+				}),
+			);
+			if (signal?.aborted) return unchanged;
 			const settings = {
 				...this.settings,
 				contextWindow: this.contextWindow,
@@ -189,11 +215,37 @@ export class SessionCompactor {
 						settings.frameOptions?.provider ?? this.dependencies.config().model,
 				};
 			const summary = before?.summary;
-			const result = await compactToFit(messages, {
-				...options,
-				settings,
-				...(summary !== undefined ? { summarize: async () => summary } : {}),
-			});
+			const result = await runCancellableHook(
+				"session compaction engine",
+				signal,
+				() =>
+					compactToFit(messages, {
+						...options,
+						settings,
+						summarize: summarize
+							? async block => {
+									signal?.throwIfAborted();
+									const value = await summarize(block);
+									signal?.throwIfAborted();
+									return value;
+								}
+							: undefined,
+						...(remoteSummarizer
+							? {
+									remoteSummarizer: async (block: CompactableMessage[]) => {
+										signal?.throwIfAborted();
+										const value = await remoteSummarizer(block);
+										signal?.throwIfAborted();
+										return value;
+									},
+								}
+							: {}),
+						...(summary !== undefined
+							? { summarize: async () => summary }
+							: {}),
+					}),
+			);
+			if (!result || signal?.aborted) return unchanged;
 			completion = {
 				reason: "auto",
 				changed: result.changed,
@@ -203,21 +255,27 @@ export class SessionCompactor {
 					)?.content ?? undefined,
 			};
 			if (result.changed)
-				await runner?.emit({
-					type: "session_compact",
-					context: {
-						...identity,
-						reason: "auto",
-						tokensBefore,
-						tokensAfter: result.tokensAfter,
-						changed: true,
-						messages: result.messages,
-					},
-				});
-			return result;
+				await runCancellableHook("compaction extension", signal, () =>
+					runner?.emit({
+						type: "session_compact",
+						context: {
+							...identity,
+							reason: "auto",
+							tokensBefore,
+							tokensAfter: result.tokensAfter,
+							changed: true,
+							messages: result.messages,
+						},
+					}),
+				);
+			compactedResult = result;
 		} finally {
-			await this.dependencies.afterCompact(completion);
+			if (!signal?.aborted)
+				await runCancellableHook("session after compact", signal, hookSignal =>
+					this.dependencies.afterCompact(completion, hookSignal),
+				);
 		}
+		return signal?.aborted ? unchanged : compactedResult;
 	}
 
 	async compact(

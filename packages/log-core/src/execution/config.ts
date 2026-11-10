@@ -47,17 +47,25 @@ type AgentLoopOptions = Pick<
 	| "verifiedStopEnabled"
 >;
 
+/** Host compaction may cooperate with the run's cancellation signal. */
+export type ContextCompactor = (
+	messages: Parameters<typeof compactToFit>[0],
+	options: Parameters<typeof compactToFit>[1],
+	signal?: AbortSignal,
+) => ReturnType<typeof compactToFit>;
+
 export interface AgentLoopConfig extends AgentLoopOptions {
 	backend: LLMBackend;
 	/** Host-owned compaction policy and lifecycle shared by all loop paths. */
-	compactContext?: typeof compactToFit | undefined;
+	compactContext?: ContextCompactor | undefined;
 	signal?: AbortSignal | undefined;
 	onContextCompacted?: (messages: Message[]) => Promise<void> | void;
 	/** Final canonical history, including persistent prepareNextTurn replacements. */
 	onContextUpdated?: (messages: Message[]) => Promise<void> | void;
-	refreshNextTurnConfig?: () =>
-		| Partial<AgentLoopConfig>
-		| Promise<Partial<AgentLoopConfig>>;
+	/** Refresh wiring between turns; cancellation discards late returned settings. */
+	refreshNextTurnConfig?: (
+		signal?: AbortSignal,
+	) => Partial<AgentLoopConfig> | Promise<Partial<AgentLoopConfig>>;
 	outputGuard?: OutputGuard | null;
 	ttsrManager?: TtsrManager | null;
 	getAcceptanceConfig?: () => AcceptanceConfig | undefined;

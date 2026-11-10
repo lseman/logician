@@ -18,7 +18,8 @@ import type { EventHandler } from "../contracts/messages.ts";
 import {
 	BackendError,
 	type BackendErrorCategory,
-} from "../providers/backend.ts";
+	classifyProviderErrorMessage,
+} from "../providers/backend-errors.ts";
 
 export interface OutputGuardConfig {
 	/** Max retry attempts for transient/provider errors (default 3). */
@@ -397,29 +398,27 @@ export class OutputGuard {
 		if (error instanceof BackendError) return error;
 		// Try to extract category from message for errors that didn't go through classifyHttpError
 		const lower = error.message.toLowerCase();
+		const messageCategory = classifyProviderErrorMessage(error.message);
+		if (messageCategory === "poisoned_history")
+			return new BackendError({
+				category: messageCategory,
+				message: error.message,
+			});
+		if (lower.includes("rate limit") || /\b429\b/.test(lower))
+			return new BackendError({
+				category: "rate_limit",
+				message: error.message,
+			});
+		if (messageCategory)
+			return new BackendError({
+				category: messageCategory,
+				message: error.message,
+			});
 		const categories: Array<{
 			patterns: string[];
 			category: BackendErrorCategory;
 		}> = [
-			{
-				patterns: [
-					"failed to parse tool call arguments",
-					"failed to parse tool calls",
-					"invalid tool call arguments",
-				],
-				category: "poisoned_history",
-			},
-			{
-				patterns: [
-					"context",
-					"too long",
-					"too many tokens",
-					"maximum context",
-					"reduce the length",
-				],
-				category: "context_full",
-			},
-			{ patterns: ["rate limit", "429", "retry"], category: "rate_limit" },
+			{ patterns: ["retry"], category: "rate_limit" },
 			{
 				patterns: ["500", "502", "503", "504", "server error", "upstream"],
 				category: "transient",

@@ -4,10 +4,40 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import {
+	createSandboxTool,
 	getDefaultSandboxProfile,
 	sandbox,
 	setDefaultSandboxProfile,
 } from "../../tools/sandbox.ts";
+
+void test("sandbox exposes nonzero exit status in model-visible output", async () => {
+	const tool = createSandboxTool(() => "none");
+	for (const command of ["exit 7", "printf diagnostic; exit 7"]) {
+		const result = await tool.execute({ command }, {});
+		assert.notEqual(typeof result, "string");
+		if (typeof result === "string") return;
+		assert.equal(result.isError, true);
+		assert.match(result.content, /\[Command exited with code 7\]/);
+		if (command.startsWith("printf"))
+			assert.match(result.content, /diagnostic/);
+		assert.equal((result.details as { exitCode: number }).exitCode, 7);
+	}
+});
+
+void test("sandbox exposes signal termination in model-visible output", async () => {
+	if (process.platform === "win32") return;
+	const result = await createSandboxTool(() => "none").execute(
+		{ command: "printf before-signal; kill -TERM $$" },
+		{},
+	);
+	assert.notEqual(typeof result, "string");
+	if (typeof result === "string") return;
+	assert.equal(result.isError, true);
+	assert.equal(result.details?.exitCode, null);
+	assert.equal(result.details?.signal, "SIGTERM");
+	assert.match(result.content, /before-signal/);
+	assert.match(result.content, /\[Command terminated by signal SIGTERM\]/);
+});
 
 void test("detects bwrap on Linux when present on PATH", () => {
 	if (process.platform !== "linux") return;
@@ -90,5 +120,45 @@ void test("setDefaultSandboxProfile updates the module-level default", () => {
 		assert.equal(getDefaultSandboxProfile(), "none");
 	} finally {
 		setDefaultSandboxProfile(prev);
+	}
+});
+
+void test("sandbox timeout validation shares timer-safe schema and registry limits", async () => {
+	const { createSandboxTool } = await import("../../tools/sandbox.ts");
+	const tool = createSandboxTool(() => "none");
+	const timeoutSchema = (
+		tool.parameters.properties as Record<
+			string,
+			{ minimum: number; maximum: number }
+		>
+	).timeout;
+	assert.equal(timeoutSchema.minimum, 0.001);
+	assert.equal(tool.resolveTimeoutMs?.({}), 90_000);
+	assert.equal(tool.resolveTimeoutMs?.({ timeout: 0.001 }), 30_001);
+	assert.equal(
+		tool.resolveTimeoutMs?.({ timeout: timeoutSchema.maximum }),
+		2_147_483_647,
+	);
+	for (const timeout of [
+		null,
+		true,
+		"1",
+		0,
+		-1,
+		0.0001,
+		Number.NaN,
+		Infinity,
+		timeoutSchema.maximum + 1,
+	]) {
+		const result = await tool.execute(
+			{ command: "printf must-not-run", timeout },
+			{},
+		);
+		assert.equal(typeof result, "object");
+		if (typeof result !== "string") {
+			assert.equal(result.isError, true);
+			assert.match(result.content, /timeout must be a number/);
+		}
+		assert.equal(tool.resolveTimeoutMs?.({ timeout }), undefined);
 	}
 });

@@ -1,5 +1,3143 @@
 # Harness improvements
 
+## Share observer failure isolation with transcript notifications
+
+Transcript change notifications now use core's shared notifyObserver helper.
+The old local try/catch protected synchronous callbacks but left async
+rejections unhandled. Invocation stays synchronous, listeners are not awaited,
+and state updates and unsubscribe semantics retain their contracts. Observers
+still own their ongoing work and cancellation.
+
+The new regression failed before the fix and covers synchronous and async
+failures, immediate healthy-listener updates, unsubscribe, and retained turns.
+All 39 transcript tests pass. Full CI passes with 2,150 Bun plus 71 EoH tests
+(2,221 total), including type, dependency, cycle, and documentation gates.
+The passive-observer architecture section now includes transcript listeners.
+
+## Refresh real-CLI smoke and repeated goal recovery on current source
+
+The refreshed scripted smoke run matched 9/9 expected outcomes: three positive
+trials and six controls, 29 provider calls total. Every scenario's fixture
+request-contract check passed with no request errors; Auto continued its
+truncated response and Minimal stopped. Report and individual trajectories:
+`/home/seman/.cache/logician-validation/smoke-current-d2x7Gm/smoke-report.json`.
+This remains a small host-process fixture suite, not a model capability score
+or frozen/containerized benchmark. Source was held unchanged during the run.
+
+The goal HTTP recovery fixture then passed 100/100 checks in 19.27 seconds:
+50 orderly interruption/disk restores and 50 SIGKILL/fresh-process restores.
+Log: `/home/seman/.cache/logician-validation/goal-recovery-repeat-current.log`.
+This covers admitted-attempt persistence and canonical evidence; it does not
+establish long-duration reliability, power-loss safety, exactly-once external
+effects, or live evaluator calibration. The local model endpoint at 127.0.0.1:8080
+still refused connections. Local reference revisions remain pi ea1cfcc4c and
+oh-my-pi 21f1188cf8; no upstream freshness claim is made. Latest full CI remains
+2,220 passing tests; this turn changes evidence documentation only.
+
+## Settle bash completion when asynchronous result preparation rejects
+
+Bash's one-settlement owner now observes synchronous and asynchronous callback
+failures. Previously its void callback interface accepted an async output
+preparation function but ignored the returned promise, allowing rejection to
+leave the tool call unresolved. The failure path now returns isError with a
+preparation diagnostic, retaining the known exit code and signal. Successful
+commands, timeout/abort messages, and background handoff retain their contracts.
+
+A fresh subprocess injects a rejected capture flush without mutating the host
+test process. Before the fix it reached the three-second observation deadline;
+afterward it exits normally with the expected failed tool result and actual
+command exit code 0. All 19 focused bash tests pass. Full CI passes with 2,149
+Bun plus 71 EoH tests (2,220 total). The failure receipt does not promise partial
+output recovery when output preparation itself has failed.
+
+## Preserve bash results when artifact retention fails asynchronously
+
+The truncated-output artifact helper now awaits registry.save inside its
+try/catch. Returning the promise previously let asynchronous storage rejection
+escape the intended null fallback. Failed artifact copying now leaves the
+completed capture path in the model-visible truncation notice instead of
+discarding the command result or advertising an unavailable local artifact.
+
+A real filesystem fixture places a file where the artifact directory belongs.
+The output-preparation regression failed with ENOTDIR before the fix. It now
+checks nonzero status text, retained tail, and the complete readable capture;
+the same fixture exercises a successful real bash command through truncation
+and verifies completed status and its fallback path. All 18 focused bash tests
+pass. Full CI passes: 2,148 Bun and 71 EoH tests (2,219 total). This covers
+artifact-copy failure, not arbitrary output-preparation failures or bounded
+memory for full-output reads.
+
+## Give bash output preparation one owner
+
+Bash's completed-output pipeline now lives in tools/bash/output.ts: capture
+flush, minimization, original-output artifact retention, truncation references,
+exit-status formatting, and BashDetails. Execution crosses one prepareBashOutput
+interface; process tracking, background handoff, persistent terminals, and batch
+scheduling retain their existing owner. The public BashDetails export remains
+compatible. This is responsibility extraction, not a throughput improvement.
+
+All 17 bash/minimizer tests passed after extraction. The first full CI run read
+empty PID files in two verification process-tree fixtures. Those fixtures
+hardcoded /tmp; they now honor node:os tmpdir and the configured private TMPDIR.
+A subsequent small /tmp write succeeded, so quota exhaustion is not established
+as the exact cause of those failures. Both CI logs are retained. All 22 affected
+bash/minimizer/verification tests and the final full CI pass: 2,147 Bun plus
+71 EoH tests (2,218 total), including dependency and cycle gates. The architecture
+guide records output ownership; documentation checks cover 76 references across
+30 pages and 875 source files.
+
+## Validate SDK deadlines at configuration and construction
+
+Legroom and Memoriam deadline schemas now require integer milliseconds from
+1 to 2,147,483,647. JsonlWorker validates that same range before lazy process
+startup and retains the validated timeout instead of rereading caller-owned
+options. Omitted values retain the 30-second default. Invalid file configuration
+is ignored through existing config validation; invalid direct construction
+throws. This prevents native-timer overflow from silently changing the deadline.
+
+The constructor regression failed before the fix. Twenty-eight focused schema
+and SDK tests pass, including invalid fractional/nonfinite/out-of-range values
+and accepted endpoints. Existing config handling can silently ignore nonfinite
+values; this change does not alter that diagnostic policy. Full CI passes with
+2,147 Bun plus 71 EoH tests (2,218 total). Configuration documentation records
+the accepted range and distinct config-loader/direct-constructor behavior.
+
+## Unify core settings propagation after auditing Auto routes
+
+The current RuntimeConfiguration audit found all eight ordinary core toggles
+already propagated: guards, duplicate/failure guards, progress stop,
+continuation, retry, RTK proxy, and proactive compaction. A second handwritten
+allowlist duplicated the accepted toggle contract. That list is removed; after
+capability-owned branches return, remaining settings use patchCore to update
+runtime config and the live session together. Temperature now uses that same
+owner. Compaction retains its additional controller and replacement-session
+snapshot updates; tool availability and SDK enablement retain their own owners.
+
+Fourteen existing runtime-settings/configuration and execution-profile tests
+pass, including live RTK changes, compaction snapshots, steering retention,
+invalid-patch admission, and active-turn versus next-turn continuation behavior.
+Full CI passes unchanged at 2,145 Bun plus 71 EoH tests (2,216 total). No new
+setting or behavior is introduced. This routing audit does not complete the
+broader capability integration audit or establish live Auto calibration.
+
+## Escalate SDK worker disposal after the grace period
+
+SDK generation disposal is now idempotent and sends SIGKILL after a two-second
+grace period if its child remains running after SIGTERM. Child closure clears
+the unreferenced escalation timer. Repeated error/close events do not repeat
+settlement or install duplicate timers. This applies to explicit close and
+timeout retirement through the existing shared disposal owner.
+
+A real worker ignores SIGTERM and holds its event loop open after stdin closes.
+The regression failed before the change and now verifies that child exits.
+All 12 focused SDK tests pass, and full CI passes with 2,145 Bun plus 71 EoH
+tests (2,216 total). This targets the worker child, not arbitrary descendants;
+the synchronous close interface still does not await exit. The architecture
+guide now states those limits alongside the escalation contract.
+
+## Recover from blocked SDK generations and keep transport tests offline
+
+JsonlWorker request timeouts now dispose their process generation and reject
+all pending requests on it. Previously the timed-out request was removed but
+the serial SDK process could remain blocked and accept later requests that
+could never execute. New requests now start a fresh generation; operations are
+not automatically replayed. Existing initialization and late-exit isolation
+contracts remain in place. Disposal sends SIGTERM; this change does not add a
+drained shutdown or escalation guarantee for a process that ignores it.
+
+A real blocked JavaScript worker regression failed before the change and now
+verifies pending failures followed by a successful request from a different PID.
+All 11 focused SDK tests pass. The first full CI again hit the existing real
+Legroom passthrough test's five-second timeout. Inspection found that passthrough
+still counts tokens, and tiktoken's default cache lives under TMPDIR: fresh CI
+temporary directories can cause a network vocabulary download. This explains a
+test dependency; it does not prove the precise cause of each earlier timeout.
+
+That transport test now uses an explicit real byte-tokenizer fixture and forbids
+tokenizer file downloads. It retains the real Python SDK, token-counting path,
+Unicode passthrough, and empty-message checks; it does not verify model-specific
+token counts. Final full CI passes: 2,144 Bun and 71 EoH tests (2,215 total).
+Both CI logs remain in the validation cache. The worker ownership guide records
+the timeout recovery contract.
+
+## Release evaluation artifacts when process launch throws
+
+Evaluation process capture now closes artifact descriptors from one outer
+finally block. Previously a synchronous child-process spawn error rejected the
+promise before its close handler existed, leaking both already-open artifacts.
+The same cleanup covers second-artifact open failure and ordinary completion;
+both closes are attempted even if the first throws.
+
+A Linux regression inspects only descriptors pointing to its own temporary
+artifact directory. It failed with two leaked descriptors before the change.
+It now covers invalid command/argument spawn errors, second-open failure, and
+an asynchronous missing-executable error. Fourteen process/integrity tests pass.
+The first full CI run hit the existing Legroom worker's five-second timeout;
+the focused combination passed, followed by a full unchanged-source rerun with
+2,143 Bun and 71 EoH tests (2,214 total), zero failures. Both CI logs are retained
+under the private validation cache. The observed timeout remains an intermittent
+test-reliability issue, not a resolved defect or evidence of a model-quality gain.
+
+## Reject evaluation deadlines that overflow native timers
+
+Refreshed primary guidance on 2026-11-10: Google's September 9 article
+[The Anatomy of Harness Engineering](https://developers.googleblog.com/the-anatomy-of-harness-engineering-how-to-evaluate-iterate-and-guard-ai-coding-agents/)
+describes behavioral checks of observable execution alongside end-to-end
+evaluations. Applying that distinction here prompted an audit of evaluation
+budget enforcement; this is an engineering inference, not replication of a
+reported performance result.
+
+Evaluation manifests previously accepted positive safe integers beyond native
+timer capacity. Those delays could overflow into near-immediate timeouts.
+Agent/grader timeoutMs and wallTimeMs now share the same 1–2,147,483,647 ms
+contract with direct process execution. Validation precedes process artifacts
+and launch, and omitted values retain existing runner defaults.
+
+Thirteen focused process/integrity tests pass: all three manifest deadline
+locations reject invalid ranges, valid endpoints are accepted, and an invalid
+direct-process budget creates no output artifact. Full CI passes with 2,142 Bun
+and 71 EoH tests (2,213 total). No live task-quality improvement is claimed.
+
+## Wait for the paused goal checkpoint before completing its command
+
+The explicit /goal pause command now waits for its queued save after draining
+goal work. Previously it could return while the paused snapshot was still
+pending, unlike the clear command's persistence acknowledgment. Synchronous
+interrupt/pause callers retain their existing behavior and explicit flush path.
+Save failures retain the existing persistence-warning handling.
+
+A gated store regression verifies the command stays pending while storage still
+holds active state, then completes after paused state is saved. It failed before
+the fix. All 22 goal-controller tests pass, and full CI passes with 2,140 Bun
+plus 71 EoH tests (2,211 total). This acknowledges queued-save completion, not a
+new power-loss durability guarantee.
+
+## Separate sandbox isolation policy, execution, and tool adaptation
+
+Sandbox internals now have concrete owners: isolation.ts owns profile validation,
+Bubblewrap mounts/namespaces, and environment filtering; execution.ts owns host
+versus isolated dispatch, temporary-home lifetime, and cleanup. sandbox.ts owns
+arguments, user defaults, timeout admission, and result formatting. Existing
+profile, builder, detection, and result exports remain available from the public
+tool module. Internal modules do not import that adapter back.
+
+All 33 existing sandbox tests pass through the preserved public interface,
+including real process cancellation, isolated timeout, output capture, workspace
+mounts, credential filtering, policy enforcement, and status lifecycle checks.
+Full CI passes: 2,139 Bun and 71 EoH tests (2,210 total), including dependency
+and cycle checks. No new behavior or isolation guarantee is claimed. The runtime
+architecture guide now records ownership and source locations.
+
+## Track sandbox status work through cancellation
+
+SandboxCommand now shares one tracked execution helper for status checks and
+command runs. Status refresh passes its controller signal to the shared bounded
+Bubblewrap probe; cancelling a status waiter does not terminate another caller's
+probe. Status work contributes to isActive, cancellation drains its waiter, and
+cancelled checks cannot publish a late notice. Admission after shutdown remains
+closed. The shared probe itself retains its existing five-second bound.
+
+New tests cover cancellation during a probe that returns after abort, immediate
+cancellation before probing, a later successful check, and closed admission.
+All 11 command/detection tests pass, including real shared-probe cancellation
+coverage. Full CI passes with 2,139 Bun and 71 EoH tests (2,210 total). This
+change does not claim cancellation of an uncooperative injected detector or alter
+sandbox isolation policy.
+
+## Explain sandbox signal termination
+
+Sandbox results now include a model-visible signal diagnostic when a command
+terminates by signal. Previously the structured details recorded SIGTERM while
+the visible content could contain only partial output. Timeout and user-abort
+messages retain precedence over the signal used to terminate those processes.
+
+A real host command prints a marker and terminates itself with SIGTERM. Its
+regression failed before the change and now passes. Existing real cancellation
+and isolated timeout tests also assert their specific messages take precedence.
+All 31 focused sandbox tests pass. Full CI passes with 2,137 Bun and 71 EoH
+tests (2,208 total), including static gates. Isolation policy is unchanged.
+
+## Expose sandbox command exit codes to the model
+
+Nonzero sandbox exits already set isError and structured exitCode, but the
+model-visible status suffix was unreachable because all nonzero exits have
+failed status. The suffix now includes the exit code for these failures while
+preserving command output and existing timeout/abort messages.
+
+A real host-profile regression covers both silent exit 7 and diagnostic output
+followed by exit 7. It failed before the fix. All 30 focused sandbox tests pass;
+full CI passes with 2,136 Bun and 71 EoH tests (2,207 total). This reporting fix
+does not change sandbox isolation or execution policy.
+
+## Repeat sustained HTTP recovery after observer fixes
+
+The 500-turn soak passed after the passive-observer changes, with source held
+unchanged throughout the run. It verified 500 tool steps and 1,000 scripted HTTP
+requests in 256.029 seconds, including nine provider-confirmed disk-history
+restores. The 899-file scoped source manifest matched at both endpoints:
+`fdc8538f452c51b05261b9d6f2e216f4d5bddf4a96e05b86ffdacd40504ab8a1`.
+
+All 51 FD samples were 17, falling to 14 after shutdown. Heap samples started
+at 6.18 MiB, ended at 14.93 MiB, and peaked at 25.88 MiB. Event-loop lag p95
+was 0.773 ms and maximum 25.992 ms; maximum request size was 73,319 characters.
+The report recorded 183 compaction notifications. Three manual maintenance
+compactions saved tokens; six were no-ops. Bun 1.4.4 ran on Linux x64.
+
+Report and source manifest are retained at
+`/home/seman/.cache/logician-validation/soak-current-zRLxNf/logician-harness-soak-uThBw0/`.
+This scripted Minimal workload disables optional feature policies and does not
+establish live model quality, sandbox isolation, Auto quality, goal calibration,
+or a controlled performance improvement. Latest full CI remains 2,206 passing
+tests; this evidence update changes documentation only.
+
+## Preserve task commits and diagnostics across asynchronous observer failures
+
+Task-store notifications now use the shared passive-observer helper. It accepts
+an optional error sink, invoked under the same isolation rule, so task listener
+failures retain their existing console diagnostic. Listener-specific phase and
+transition copies remain inside the protected invocation. Mutation/storage
+failures retain their own behavior; only post-commit observers use this path.
+
+A regression failed before the fix and now verifies async rejection leaves the
+task committed, allows the next listener to run, and records the original error.
+All 42 focused task, goal, and event tests pass, including existing snapshot-copy
+checks. Full CI passed with private TMPDIR: 2,135 Bun tests plus 71 EoH tests
+(2,206 total), zero failures, including static and documentation gates. Scratch
+was removed; callback work itself is still owned by each observer.
+
+## Share passive-observer isolation with goal state
+
+Core now owns notifyObserver for passive one-payload callbacks. It catches
+synchronous exceptions and observes promise/thenable rejections without awaiting
+completion. Runtime event delivery and GoalTracker use that one implementation.
+A narrow observers package entry avoids requiring the full core barrel at those
+call sites. Active hooks and decision-bearing callbacks retain their contracts.
+
+The new goal test covers asynchronous failures in both legacy and subscribed
+observers through set, pause, resume, and achievement, while a healthy observer
+sees all four transitions. All 35 focused goal/event-bus tests pass. Full CI
+passed with private TMPDIR: 2,134 Bun tests plus 71 EoH tests (2,205 total), zero
+failures, including type, dependency, cycle, and docs gates. Task scratch was
+removed; passive observers still own cancellation of their own ongoing work.
+
+## Isolate asynchronous runtime observer failures
+
+The runtime event bus now observes promise/thenable results returned by passive
+subscribers and handles rejection under its existing client-fault isolation
+policy. Replay and live delivery still invoke callbacks synchronously and do not
+await observer completion. Active extension hooks retain their own contracts.
+
+The checked-out pi and oh-my-pi references remain at ea1cfcc4c and 21f1188cf8;
+their extension runners await handlers and catch failures. That comparison led
+to this separate passive-observer audit, not a claim that their active-hook
+semantics should be copied to runtime notifications.
+
+A regression fails on the original bus and passes with the change, covering
+replay, live rejection, healthy subscriber order, and subsequent delivery. All
+14 event-bus tests pass. Full CI passed with private TMPDIR: 2,133 Bun tests plus
+71 EoH tests (2,204 total), zero failures, including static and docs gates. The
+fresh scratch directory was removed; logs remain under the task validation cache.
+
+## Verify active-turn Auto snapshots and next-turn policy updates
+
+A real AgentSession test now gates the first provider response while changing
+Auto to Minimal. The current turn retains Auto continuation and finishes its
+second request; the next truncated response stops in Minimal. A later Auto turn
+with continuation explicitly disabled stops after one request. Assertions check
+provider counts and final message contents across the same session. Existing
+production snapshot logic passes without changes.
+
+Full CI initially failed only when the bundled-prompt executable test hit EDQUOT
+under /tmp. The test had already cleaned its failed artifact. Final CI ran with
+a fresh private TMPDIR on the workspace filesystem and passed: 2,132 Bun tests
+plus 71 EoH tests (2,203 total), zero failures, including static and documentation
+gates. The fresh scratch directory was removed afterward; older reports and
+unrelated temporary artifacts were preserved. Log:
+/home/seman/.cache/logician-validation/auto-snapshot-ci.log.
+
+This verifies profile/continuation snapshot behavior, not every mutable setting
+or live Auto task quality. The broader settings audit remains open.
+
+## Verify completion prompt messages across the real kernel boundary
+
+A focused integration file now checks explicit system/user/assistant prefixes,
+multiline content within a role, plain multiline user content, literal newline
+escape text, and dollar sequences against the actual HTTP request body. Existing
+production parsing passes without modification. The evaluation-kernel page now
+shows the message-boundary contract and keeps model instruction-following outside
+that claim.
+
+Full CI passed: 2,131 Bun tests plus 71 EoH tests (2,202 total), zero failures,
+including static and documentation gates. The local model endpoint was also
+rechecked and still refused connection, so live quality/calibration remains
+unavailable; the passing loopback fixture is not a live-model result.
+
+## Give provider and evaluation architecture dedicated homes
+
+Provider request contracts and evaluation-kernel behavior now have separate
+architecture pages and sidebar entries. The durability page retains its provider
+section anchor as a pointer and adds a kernel pointer, while the overview links
+to both homes. Existing deadline, framing, cancellation, parse-status, consumption,
+and live-config claims moved into grouped sections without changing runtime code.
+The evaluation page keeps host-execution, reset, retention, and schema limits
+explicit alongside ownership.
+
+The production VitePress build passed with page rendering and link checks. Biome
+checks the changed navigation config. The documentation source audit now verifies
+71 references across 30 current pages against 868 source files. Latest full runtime
+CI remains the preceding 2,201-test run; no runtime suite was rerun for the prose
+and navigation changes.
+
+## Wire default completions to live runtime model configuration
+
+Default completion construction previously supplied only a kernel manager, leaving
+its endpoint empty and model fallback disconnected from the running agent.
+AgentRuntime now supplies a configuration getter through ToolRouter and the
+default-tool factory. Completion snapshots it at invocation, and the builder uses
+the selected runtime model unless the request overrides it. Static standalone
+configuration remains supported. The config type lives with the completion
+request contract, avoiding a reverse dependency from programs into tool adapters.
+
+The real AgentRuntime regression failed before the fix. It retains one default
+completion tool instance, calls a first loopback endpoint/model, switches the
+runtime selection, and verifies a second endpoint/model receives the next request.
+All nine focused tests pass. Full CI passed: 2,130 Bun tests plus 71 EoH tests
+(2,201 total), zero failures, including type, cycle, dependency, and docs gates.
+This verifies endpoint/model wiring, not authentication support or live quality.
+
+## Add explicit release of retrieved completion results
+
+Wait now accepts a validated optional consume boolean, default false. With true,
+it collects results in input order, prints their serialized output, and removes
+only requested handles from the persistent kernel registry. Duplicate requested
+handles are collected before deletion. Tool metadata explains when to consume;
+ordinary waits preserve their previous retention behavior. The literal serializer
+now includes consume in its single-pass replacement map.
+
+A real two-completion regression failed before the feature and now verifies
+consumed duplicates return completed results, consumed handles disappear, and
+unrelated/default-wait handles remain readable. Invalid non-boolean consume is
+also checked before admission. All eight focused tests pass. Final full CI passed:
+2,129 Bun tests plus 71 EoH tests (2,200 total), zero failures, including static
+and documentation gates. This provides caller-directed registry release, not a
+byte/RSS cap, automatic eviction, or transactional host-delivery guarantee.
+
+## Align completion JSON hints with observable parse behavior
+
+Completion tool metadata no longer promises JSON Schema validation that its
+program does not perform. The schema option enables JSON parsing and wait
+reports parsed/parse_failed while preserving original text. The program comment
+and architecture explanation now state that scope. No validation engine or new
+provider structured-output protocol was added, and schema enforcement remains
+unsupported rather than silently claimed.
+
+A real-kernel completion/wait test verifies a numeric JSON response reports parsed
+even with an object-schema hint, while malformed JSON reports parse_failed. Both
+retain their original text. All seven focused tests pass. Full CI passed: 2,128
+Bun tests plus 71 EoH tests (2,199 total), zero failures, including static and docs
+gates. This establishes the parse-status contract, not schema conformance.
+
+## Separate completion/wait programs from tool adapters
+
+Completion and wait program strings and single-pass serializers now live together
+in completion-kernel.ts. Its two builders accept validated request/config/handle
+data and return generated code. Tool modules retain metadata, admission, manager
+invocation, and result formatting. This keeps registry/program behavior in one
+home without a generic templating framework or forwarding modules.
+
+The completion adapter is now 106 lines, wait 101, and shared programs/builders
+180. Existing six real-kernel tests pass with the same literal-input, route,
+cancellation, retrieval, admission, and polling behavior; no relocation-only
+tests were added. Full CI passed unchanged: 2,127 Bun tests plus 71 EoH tests
+(2,198 total), zero failures, including import/cycle/dependency gates. Architecture
+navigation now names the program owner, and the source-path check includes it.
+
+## Cap wait polling by remaining time
+
+The completion wait loop now schedules min(100ms, remaining budget), skipping the
+sleep when its budget is already exhausted. Previously even a 25ms request
+scheduled a 100ms sleep. The existing manager grace remains available for result
+formatting and delivery. This removes intentional polling overshoot; scheduler
+latency and transport overhead are not strict wall-clock guarantees.
+
+A real isolated JS kernel regression instruments its timer, requests a short
+missing-handle wait, and inspects scheduled delays rather than relying on a
+fragile elapsed-time threshold. It failed before the fix and now verifies all
+scheduled delays stay within the request budget while returning timeout status.
+All six completion/wait tests pass. Full CI passed: 2,127 Bun tests plus 71 EoH
+tests (2,198 total), zero failures, including static and documentation gates.
+
+## Return completion handles through validated, cancellable wait admission
+
+The wait tool now prints JSON registry results; its previous final expression
+was discarded by the kernel, so successful retrieval returned empty text. Wait
+uses manager admission with the tool signal, validates nonempty string handle
+arrays and bounded integer timeouts without coercion, and rejects unknown keys.
+Zero is an immediate lookup. Polling has a one-second manager grace, with the
+input maximum reduced accordingly to keep the timer within its platform bound.
+Template substitution is single-pass and literal for handle text.
+
+A real completion-to-wait regression failed before the fix. It now verifies
+stored response text, finite missing-handle timeout without wiping known handles,
+and literal dollar/placeholder names. Another test covers eleven invalid inputs
+with zero kernel entries. All five completion/wait tests pass. Final full CI
+passed: 2,126 Bun tests plus 71 EoH tests (2,197 total), zero failures, including
+static and documentation gates. This does not bound the persistent result map
+or provide rollback of external completion effects.
+
+## Validate completion requests before kernel admission
+
+Completion argument parsing now has a focused completion-request module and
+rejects unknown keys, missing/blank/non-string prompt/model values, non-finite
+or out-of-range temperatures, invalid positive-integer token limits, and
+non-object schema metadata. The tool returns its existing error-string form
+before code generation or kernel admission. Temperature and token-limit schema
+metadata now match those runtime bounds. Literal valid prompt text is preserved.
+The schema field is checked for object shape only, not JSON Schema semantics.
+
+A regression failed before the fix and now checks fourteen invalid payload shapes,
+zero kernel entries, and retained pre-existing JS state. All three completion
+integration/admission tests pass. Full CI passed: 2,124 Bun tests plus 71 EoH tests
+(2,195 total), zero failures, including static and documentation gates. This does
+not add provider-specific option validation or structured-output enforcement.
+
+## Admit and cancel completion work through the kernel manager
+
+The completion tool now calls KernelManager.eval with language js, its existing
+30-second timeout, and ToolContext.signal. It previously used the raw JS kernel
+and ignored the signal, bypassing shared admission/cancellation. The existing
+manager now owns queueing, admitted-kernel stop, deadline, and restart behavior
+for completion work as it does for regular eval requests.
+
+A real kernel/HTTP regression failed before the fix and now verifies prompt
+cancellation during an open incomplete JSON response, upstream disconnection,
+and successful JS execution in a fresh kernel. Both completion integration tests
+pass. Full CI passed: 2,123 Bun tests plus 71 EoH tests (2,194 total), zero failures,
+including static, admission, lifecycle, and documentation gates. This does not
+roll back external provider effects or preserve the cancelled kernel's state;
+the established manager cancellation contract resets that state.
+
+## Share normalized chat completion endpoint construction
+
+The OpenAI chat adapter and kernel completion generator now use a shared
+chatCompletionsEndpoint helper. Host roots and versioned /v1 API roots produce
+one /v1/chat/completions suffix, trailing slashes are removed, and proxy prefixes
+are preserved. The kernel receives the finished endpoint as serialized data,
+removing its duplicate route construction. Other capability probes and provider
+protocols retain their own endpoint contracts; this is not universal API-root
+normalization.
+
+The adapter root-matrix regression and the strict real-kernel server fixture both
+failed before the fix. The server now rejects every route except the expected
+chat endpoint, avoiding the previous permissive fixture. All five focused tests
+pass. Full CI passed: 2,122 Bun tests plus 71 EoH tests (2,193 total), zero
+failures, including static and documentation gates. No live-provider compatibility
+or model-quality score is inferred from the loopback route check.
+
+## Preserve literal hook/completion inputs and support asynchronous JS evaluations
+
+Model-hook ARGUMENTS expansion now uses a callback, matching prompt/skill literal
+substitution. Completion kernel generation now replaces all template placeholders
+in one pass using JSON-serialized values. Dollar replacement sequences remain
+literal, and placeholder-looking text introduced in a value cannot be processed
+again by a later replacement stage.
+
+The real completion regression additionally exposed that the JavaScript kernel
+used a synchronous Function for code containing top-level await. It now uses an
+async function constructor, awaits evaluation and cleanup, and awaits each
+protocol request before reading another. Existing manager deadlines and process
+ownership still govern stuck evaluations; this does not add cancellation to the
+completion tool or validate arbitrary generated programs.
+
+Both new regressions failed initially. All six focused hook/completion tests now
+pass, including a real kernel and loopback HTTP request verifying prompt/model
+text with dollar sequences and embedded placeholder names. Full CI passed:
+2,121 Bun tests plus 71 EoH tests (2,192 total), zero failures, including kernel
+lifecycle/deadline regressions and static/documentation gates. The architecture
+document records serial asynchronous evaluation.
+
+## Preserve literal arguments in prompt and skill expansion
+
+Both invocation paths now replace ARGUMENTS placeholders with a replacement
+callback. Passing the argument string directly to replaceAll interpreted dollar
+replacement sequences, corrupting inputs containing match/prefix/suffix or dollar
+escapes. Callback results are literal text and do not recursively expand a
+placeholder appearing within the arguments. Stored prompt/skill templates retain
+their existing per-invocation behavior.
+
+A regression failed before the fix and now covers dollar replacement sequences,
+multiple placeholders, arguments containing the placeholder itself, and subsequent
+invocations for both prompts and skills. All three dispatcher tests pass. Full CI
+passed: 2,119 Bun tests plus 71 EoH tests (2,190 total), zero failures, including
+static and documentation gates. The configuration guide documents literal
+argument expansion.
+
+## Correct prompt discovery precedence
+
+Prompt search directories now follow the loader's last-wins policy: ancestor
+paths precede nearer project paths, and each .logician/prompts follows its plain
+prompts directory. The previous nearest-first ordering allowed parents to replace
+local prompts. Deduplication keeps the last position when the global home path
+also occurs as a project ancestor, preserving local precedence in the home
+working-directory case. Skill/rule ordering and project trust gates are unchanged.
+
+A real temporary-filesystem regression failed before the initial fix; a second
+home-path ordering regression caught the deduplication edge without reading or
+writing home prompt files. All ten focused precedence/catalog tests pass. Final
+full CI passed: 2,118 Bun tests plus 71 EoH tests (2,189 total), zero failures,
+including static and documentation gates. The configuration guide documents
+the resolved precedence.
+
+## Verify late optional discovery failures after reset
+
+Two adversarial catalog tests now hold an old plugin-listing or command-discovery
+request open, reset the owner, and publish a fresh catalog before rejecting the
+obsolete request. Both verify obsolete ensure callers have already settled, no
+late warning is emitted, fresh skill content is retained, and publication occurs
+once. This tests the interaction of cancellation-aware startup and optional
+plugin fallback, rather than adding another production abstraction.
+
+All eight catalog tests pass. Full CI passed: 2,116 Bun tests plus 71 EoH tests
+(2,187 total), zero failures, including static and documentation gates. Production
+logic was unchanged in this pass; the evidence closes the specific stale-failure
+publication gap, not all resource discovery or sustained-runtime verification.
+
+## Release obsolete startup waiters on reset
+
+RuntimeStartupCoordinator now runs initialization through the existing core
+CancellationScope, parented to its generation's signal. Reset therefore releases
+old ensure callers even when an initializer ignores abort. Generation checks
+still prevent stale readiness and preserve the new attempt's pending state.
+Non-cancelled failures still reject and allow retry. Initializers retain their
+original generation signal, including its reset notification after successful
+startup; the scope owns only the wait, not arbitrary initializer resources.
+
+A regression failed before the fix and now verifies two joined old callers settle
+before the blocked initializer is released, a new attempt completes independently,
+and late completion does not cause another initialization. All eleven focused
+startup/catalog tests pass. Full CI passed: 2,114 Bun tests plus 71 EoH tests
+(2,185 total), zero failures, including static and documentation gates. Underlying
+initializer effects still require cooperative cancellation and publication guards.
+
+## Keep local skills available during optional plugin discovery failures
+
+ResourceCatalog now degrades plugin-listing and plugin-command discovery failures
+to warnings while continuing local skill discovery. Cancellation/reset guards
+still suppress stale publication. Explicit reload resets startup state and can
+recover plugin discovery; local skill-loader failures retain their existing
+reject-and-retry behavior. Project skills still require project trust.
+
+The catalog and resource-directory discovery now live together under
+application/resources instead of generic support. Runtime imports, the existing
+resource tests, and the public resource-directory re-export point to those homes.
+No references to the old paths remain in source, scripts, or docs.
+
+A regression failed before the fix and now covers both optional failure sources,
+local availability, warning publication, and successful reload. All six focused
+catalog tests pass. Full CI passed: 2,113 Bun tests plus 71 EoH tests (2,184 total),
+zero failures, including type, cycle, dependency, and docs checks. The architecture
+overview documents the ownership and fallback policy.
+
+## Reject conflicting guard aliases before applying runtime patches
+
+Runtime settings validation now rejects contradictory guardMode/guardsEnabled
+combinations, rather than silently letting update order decide which wins.
+Matching on/true and off/false remain compatible; auto accepts an omitted or
+undefined legacy flag. Validation runs before temperature, feature toggles, or
+session configuration receive effects. Existing single-control callers retain
+their behavior.
+
+The contradiction regression failed before the fix and now covers both boolean
+conflicts plus auto paired with either boolean, with unchanged runtime config and
+no session patches. A positive test preserves redundant matching controls and
+undefined handling. All ten runtime-configuration tests pass. Full CI passed:
+2,112 Bun tests plus 71 EoH tests (2,183 total), zero failures, including static
+and documentation gates. The configuration guide documents the alias contract.
+
+## Avoid irrelevant Bubblewrap work in explicit host execution
+
+The none profile now reaches host execution without awaiting detectBwrap. It
+previously waited for the version probe even though no isolation was requested,
+adding an unrelated subprocess and its possible deadline delay. Isolated profiles
+still detect Bubblewrap and fail closed. SandboxDetails probe fields are optional
+and omitted on host results, accurately indicating that no check ran; explicit
+sandbox status remains the availability query.
+
+A fresh subprocess fixture places an instrumented fake Bubblewrap first on PATH.
+The regression failed before the fix and now verifies host output, selected none
+profile, no probe marker, and absent probe metadata. All nine focused detection
+and command tests pass. Full CI passed: 2,110 Bun tests plus 71 EoH tests (2,181
+total), zero failures, including static and docs gates. This proves avoided probe
+work, not a controlled end-to-end latency percentage. The terminal guide documents
+the metadata distinction.
+
+## Refresh sandbox availability explicitly and protect probe results
+
+Sandbox status now requests a refreshed Bubblewrap probe. detectBwrap accepts an
+optional third refresh flag; same-key pending probes are still shared, while a
+settled result can be replaced explicitly. Ordinary tool callers retain cached
+behavior. Every caller receives a copy, preventing mutation of the shared
+availability/path object. The probe's existing five-second process bound and
+per-waiter cancellation behavior are unchanged. Version detection is not proof
+that host namespace setup will succeed; actual command execution remains the
+fail-closed check.
+
+A real executable fixture regression failed before the fix. It verifies cached
+result isolation and explicit refresh across unsupported/supported replacements
+at the same PATH. All eight focused detection/command tests pass. Full CI passed:
+2,109 Bun tests plus 71 EoH tests (2,180 total), zero failures, including static
+and documentation gates. The terminal guide documents status refresh scope.
+
+## Repeat goal interruption and fresh-process recovery checks
+
+Reviewed restore version guards and saved-checkpoint validation, then ran the
+existing HTTP goal recovery file with Bun --rerun-each 20. All 40 cases passed
+in 7.86 seconds: 20 orderly interruption/disk restores and 20 SIGKILL/new-process
+recoveries. Existing assertions inspect admitted attempts before the kill,
+restored checkpoint delivery, final file contents, achieved-state persistence,
+and blocked-request cancellation. Log: /tmp/goal-recovery-repeat.log.
+
+This adds repeated recovery evidence without changing goal execution policy.
+It is neither a sustained-duration experiment nor live evaluator calibration;
+those remain open on the status page. Latest full runtime CI remains the
+preceding 2,179-test result. The evaluation guide includes the reproduction
+command and explicit fixture limits.
+
+## Remove unsupported token budgets from thinking-level descriptions
+
+The thinking selector no longer labels levels with fixed approximate token counts
+(1k through 32k). It describes the requested effort instead. Local provider-adapter
+inspection shows effort labels for default/Qwen formats and an enable-thinking
+flag for the chat-template format; it does not enforce the numeric budgets the
+UI previously advertised. Selection IDs, persistence, and request construction
+remain unchanged. The remaining selector module stays together because its
+model/reasoning/theme dialogs share concrete open/close behavior; no split was
+made solely to reduce its line count.
+
+All workspace type checks and the changed-file Biome check pass. The eight
+existing backend-thinking tests pass. No new text-mirroring test or full-suite
+rerun was added for this label-only change. Latest full CI remains the preceding
+2,179-test run; this validation does not re-establish that whole-suite result on
+new source. The modernization goal and live evaluation gaps remain active.
+
+## Correct file-listing cache identity and result ownership
+
+The file-mention listing cache now keys its single retained entry by cwd and
+limit, shares a matching in-flight walk, and returns array copies to callers.
+Previously it keyed only by cwd and exposed the cached array directly, so small
+listings could incorrectly satisfy larger requests and caller mutation could
+corrupt subsequent suggestions. Limits must be positive safe integers before
+cache reuse or native work. The 15-second expiry now starts after the walk
+completes. Failed native walks retain their existing empty-result behavior.
+
+Three regressions failed before the fix: changed limits, mutable returned results,
+and invalid limit admission. All five file-listing tests pass with real temporary
+directories and the native walker, including existing recursion/gitignore checks.
+Full CI passed: 2,108 Bun tests plus 71 EoH tests (2,179 total), zero failures,
+including static and documentation gates. Cache entry count remains one; this
+is not a measured input-latency improvement or an overall memory bound.
+
+## Group input completion and release completed file-listing promises
+
+File, skill, and URL completion now live together in overlays/completion.ts,
+separate from selector dialogs. The overlay barrel preserves the TUI wiring and
+URL lifetime tests import the concrete completion module. Selectors now contains
+357 lines; completion owns 91 lines, including lookup publication and file-list
+coalescing. This co-locates asynchronous input suggestion behavior rather than
+introducing a generic controller abstraction.
+
+The TUI previously held its completed file-listing promise indefinitely for the
+same working directory, bypassing the listing module's 15-second TTL. It now
+retains only pending work and releases completed/failed promises by identity.
+Concurrent requests still share the pending listing; a failure yields no
+suggestions and permits another attempt. Directory and active-query checks
+suppress results after navigation. The native listing cache/limit and underlying
+lookup cancellation are unchanged.
+
+Both new file-completion regressions failed before the fix. All five focused
+file/URL lifetime tests pass. Full CI passed: 2,105 Bun tests plus 71 EoH tests
+(2,176 total), zero failures, including static, cycle, dependency, and docs gates.
+
+## Keep URL completion publication current
+
+URL popup lookups now have per-context request identity in a WeakMap in addition
+to the active-token check. Repeated tokens can no longer allow an older lookup
+to replace a newer result. Failed lookups settle as unavailable suggestions,
+without rejecting a fire-and-forget input callback; stale failures cannot clear
+newer results. A current failed lookup clears its own suggestions. Underlying
+completion work is not cancelled, and this is not a disposal-lifetime guarantee.
+
+Two regressions failed before the change: same-token out-of-order completion and
+an older lookup rejection. All three focused tests pass, including leaving the
+active token before completion. Full CI passed: 2,103 Bun tests plus 71 EoH tests
+(2,174 total), zero failures, including static and documentation gates. No input
+latency percentage or backend cancellation improvement is claimed.
+
+## Centralize inspection accounting for the rendered system zone
+
+The context module now owns measureInspectionTokens, used by both inspectContext
+and runtime status. Separately supplied system instructions are counted once,
+embedded/stale system history is excluded, and an empty rendered system zone does
+not count hidden old instructions. Source-map conversation rows likewise exclude
+system messages. Previously totals measured only the message list and tools,
+which omitted a separately rendered prompt before session creation and could
+count stale system content while displaying the configured prompt.
+
+Two initial regressions failed before the fix; a third covers the empty-prompt
+case. All three focused tests pass. Final full CI passed: 2,100 Bun tests plus
+71 EoH tests (2,171 total), zero failures, including static and docs gates. The
+estimate remains heuristic and excludes separately injected request-time memory;
+this does not establish exact provider token accounting or end-to-end speed.
+
+## Enforce scripted provider request contracts in CLI smoke scenarios
+
+The smoke suite now records requestContract and requestErrors for each scenario.
+A fixture-specific validator checks the expected model/streaming mode, basic
+message role/content shape, unique tool-call identifiers, and one result per call
+before further conversational messages. It accepts parallel results in either
+order and omitted content for tool-only assistant messages. An initial run
+correctly exposed an overstrict missing-content assumption in the new validator;
+the accepted tool-only form now has an explicit positive test.
+
+Four validator tests cover accepted forms and missing/orphaned/repeated/interrupted
+results, malformed payloads, duplicate calls, and empty observations. The real CLI
+suite passes all nine expected outcomes with the new check. Saved report:
+/tmp/logician-harness-smoke-izFONI/smoke-report.json. Full CI passed: 2,097 Bun tests
+plus 71 EoH tests (2,168 total), zero failures, including static and docs gates.
+This is not a full provider schema, multimodal compatibility suite, or semantic
+argument validator. The evaluation guide records its scope and remaining gaps.
+
+## Refresh harness research against actual smoke coverage
+
+Reviewed the October 14 Doc2Harness abstract and mapped its observable channels
+to current smoke source: model request counts/selected fields, independent disk
+graders, process/receipt outcomes, and JSONL/tool status. The evaluation guide
+now records both coverage and gaps, including partial payload assertions and
+host-process workspace isolation rather than frozen per-case containers. No
+external benchmark or reported score was reproduced or attributed to Logician.
+
+The current tree passed eval:smoke with 9/9 expected outcomes: three positive
+trials and six controls. Report: /tmp/logician-harness-smoke-XCceeE/smoke-report.json.
+Latest full runtime CI remains 2,164 tests from the preceding code change; this
+turn changes research/coverage documentation. The status page retains the full
+active modernization scope and records the refreshed offline result.
+
+## Synchronize model selection with runtime endpoint state
+
+ModelSelector.cycle now copies the live controller's model and endpoint back to
+runtime-owned configuration after cycling, retaining a clamped thinking level
+when it differs. Previously only the session changed, leaving replacement-session
+configuration and active-option reporting stale. Named selection now resolves
+the model-specific endpoint through the core resolveModelUrl helper, including
+before a live session exists, instead of changing only the runtime model name.
+
+Two regressions failed before the fix. Tests use a real AgentSession model
+controller with non-network fixture endpoints and verify forward/backward cycling,
+active-option reporting, and named endpoint selection with and without a session.
+Both pass. Full CI passed: 2,093 Bun tests plus 71 EoH tests (2,164 total), zero
+failures, including static and documentation gates. This synchronizes runtime
+state; it does not persist a new user configuration file or establish live-model
+quality or endpoint availability.
+
+## Retain steering interruption in runtime-owned settings
+
+RuntimeConfiguration now applies steeringInterrupt through patchCore, updating
+the runtime config and any live session together. The previous callback only
+configured a live session, dropping changes before session creation and leaving
+the public runtime accessor and replacement-session config stale. Other queue
+modes and their lifetimes are unchanged.
+
+The regression failed before the fix and now verifies true/false changes with
+and without a live session, including forwarding to that session when present.
+All eight runtime-configuration tests pass. Full CI passed: 2,091 Bun tests plus
+71 EoH tests (2,162 total), zero failures, including static and docs gates. The
+configuration guide and current modernization status reflect the result.
+
+## Single settings-view contract and guard-precedence audit
+
+AgentRuntime.getSettingsData now returns the RuntimeSettingsView owned by
+SettingsGateway instead of repeating its entire field declaration. The facade
+and projection owner therefore share one compile-time contract. The settings
+view remains a preference view; this does not change guard policy or defaults.
+
+The Auto audit traced those preferences through builtin-hooks: Minimal gates
+embedded guards off; in Auto, umbrella on enables both tool guards, off disables
+both, and auto uses each individual preference (duplicate on and failure off by
+default). The configuration guide now documents that precedence and next-turn
+application. Other settings-application auditing remains open.
+
+Full CI passed unchanged at 2,090 Bun plus 71 EoH tests (2,161 total), zero
+failures, including downstream type checking and existing settings/runtime
+regressions. No implementation-mirroring test was added for a type deduplication.
+
+## Make modernization status navigable
+
+The current completion audit now lives on the architecture Modernization Status
+page, linked from the architecture sidebar and Runtime Design Decisions. The
+chronological log retains its original completion-audit anchor as a pointer and
+keeps historical evidence intact. The status page explicitly preserves the full
+scope, distinguishes recorded evidence from fresh verification, and lists the
+remaining architecture, settings, sandbox, sustained-recovery, and live-quality
+work. This does not mark the modernization goal complete.
+
+The production VitePress build passed, including page rendering and link checks;
+it reported a chunk-size warning. The source-path gate verifies 64 references
+across 28 current documentation pages against 857 source files. Latest full
+runtime CI remains 2,161 passing tests from the preceding source change; this
+turn changes documentation and navigation only.
+
+## Stop provider waits when streaming delivery fails
+
+Provider attempts now connect EventDelivery's existing failure callback to an
+attempt-owned AbortController, composed with caller/rule cancellation. A host
+sink failure therefore releases the provider wait even when generate ignores
+abort. The catch path still drains admitted deliveries first and propagates the
+original host error, bypassing inference retry. Closed callbacks suppress work
+emitted after that failure. Arbitrary provider work is not forcibly terminated.
+
+The new uncooperative-provider regression failed before the fix and now verifies
+prompt failure, original error identity, and one provider call. Full CI initially
+exposed an older fixture that queued its pending delta after a synchronous sink
+failure. That fixture now admits its pending delivery before the failure, keeping
+its intended drain assertion meaningful under the new closed-callback behavior.
+All 20 focused lifetime/delivery tests pass, including throwing and rejecting
+sinks. Final full CI passed: 2,090 Bun tests plus 71 EoH tests (2,161 total), zero
+failures, including static and documentation gates.
+
+## Verify provider callback closure after normal completion
+
+A new runAgentLoop integration regression covers the successful settlement case,
+complementing cancellation coverage. A fake backend retains all eight streaming
+callbacks, emits accepted text, and completes. Invoking those callbacks after
+the turn finishes adds no events or history; pre-completion text remains present.
+This verifies the previously implemented active-attempt boundary across callback
+channels. No extra runtime behavior or mid-stream loop interruption was added.
+
+All 16 hook-cancellation/provider-lifetime tests pass. Full CI passed: 2,089 Bun
+tests plus 71 EoH tests (2,160 total), zero failures, including static and docs
+gates. The configured local endpoint at 127.0.0.1:8080 was checked again and
+refused connection, so live-model calibration remains unavailable. This does
+not prevent independent architecture work and offline harness validation.
+
+## Harness-owned provider cancellation and closed streaming publication
+
+Each provider attempt now runs in a CancellationScope whose parent is the
+request's composed user/rule signal. The scope supplies the provider's signal
+and races the provider promise, so an implementation that ignores abort cannot
+hold the harness turn open. The streaming callback builder accepts an active
+predicate; rule-coordinator callbacks and event publication stop after abort or
+attempt settlement. Normal built-in transport cleanup remains the backend's
+responsibility. This releases the harness wait, not arbitrary provider compute;
+already queued host-event delivery is still drained through its existing owner.
+
+A real runAgentLoop regression failed before the fix. It aborts while a fake
+provider ignores cancellation, requires the loop to finish before releasing that
+provider, then releases late text/snapshot/response and verifies no new events or
+history. Cancellation finishes once with cancelled status. All 18 focused hook
+and streaming tests pass. Full CI passed: 2,088 Bun tests plus 71 EoH tests
+(2,159 total), zero failures, including static and documentation gates.
+
+## Correct bounded streaming text-loop checks
+
+TextLoopDetector.push previously passed each delta to completed-message check,
+missing exact cycles across chunks and feeding partial text into semantic history.
+It now retains only a 3,072-code-unit suffix and checks exact cycles across deltas.
+Reset clears that suffix. Semantic paragraph heuristics remain in check() for a
+completed message, avoiding duplicate paragraph accounting when a caller checks
+both deltas and the final message. The runtime currently uses completed-message
+check only; this fixes the exported streaming API and does not add mid-generation
+interruption to the runtime or claim earlier live-model loop termination.
+
+The new tests exposed both original defects. Current tests cover four chunk
+widths, reset isolation, and semantic history isolation. One initial test also
+crossed the legitimate exact-cycle threshold while testing semantic isolation;
+its repetition count was reduced to isolate the intended condition. All five
+focused tests pass. Full CI passed: 2,087 Bun tests plus 71 EoH tests (2,158 total),
+zero failures, including static and documentation gates.
+
+## Bound exact text-loop detection to its required suffix
+
+Exact suffix-cycle detection now scans at most 3,072 UTF-16 code units. This is
+sufficient for every supported cycle: units of 2–60 require at least four copies
+and 180 repeated characters; units of 61–1,024 require at least three copies and
+1,024 characters. The maximum required suffix is therefore 3 × 1,024. Reporting
+counts only copies observed within that suffix, not all copies in a long response.
+The bounded Z-array cannot overflow its 16-bit entries. Previously it allocated
+and reversed the whole response, and overflowing Z-values could cause rescanning.
+Semantic paragraph processing remains separate and is not bounded by this change.
+
+The million-character original implementation experiment was manually terminated
+after it remained running beyond 17 seconds; this is not a completed benchmark
+or a timeout assertion. A reduced baseline comparison failed the response-length
+invariance regression (two other tests passed). The current three tests pass,
+covering million-character repetition, the longest supported cycle at its exact
+three-copy threshold, changed suffixes, and punctuation-only output.
+Full CI passed: 2,085 Bun tests plus 71 EoH tests (2,156 total), zero failures,
+including type, lint-ratchet, formatting, dependency, and documentation checks.
+No end-to-end latency or live-model task-quality improvement is inferred.
+
+## Suppress sandbox results after command cancellation
+
+Direct /sandbox commands now recheck their owned AbortSignal after tool execution
+and before publishing a notice. A tool that resolves while handling cancellation
+can no longer append a stale result after the user aborts the command. Cancellation
+still waits for owned tool work to settle and removes the command from active
+membership. This adds a publication boundary, not forcible termination of arbitrary
+injected tools; normal sandbox process cancellation remains separately owned.
+
+A regression failed before the fix: its tool observes abort but resolves a result
+rather than rejecting. It now verifies no notice and no remaining active command.
+All five sandbox-command tests pass. Full CI passed: 2,082 Bun tests plus 71 EoH
+tests (2,153 total), zero failures, including static and documentation gates.
+
+## Preserve provenance when goal evidence is truncated
+
+Oversized evidence records previously became raw suffixes of JSON, losing the
+message role and leaving malformed records. Truncated records now use a valid
+JSON envelope containing role, the explicit isError flag when present,
+truncated=true, and a tail of the original serialized record. Escaping is counted
+against the character budget; when even an empty envelope cannot fit, evidence
+collection stops rather than emitting a broken fragment. Full records retain
+their existing format. The tail remains partial, untrusted evidence; it is not a
+complete tool result or proof of goal completion.
+
+The regression failed before the fix and now verifies parseable records,
+provenance, failure flags, and character bounds at four budgets with escaped
+payload text. All 20 goal-controller tests pass. Full CI passed: 2,081 Bun tests
+plus 71 EoH tests (2,152 total), zero failures, including static and docs gates.
+The limit bounds evaluator input characters, not temporary serialization memory
+or process RSS; live evaluator calibration remains outstanding.
+
+## Co-locate runtime configuration and delegation owners
+
+ModelSelector and SettingsGateway now live in application/configuration beside
+RuntimeConfiguration and settings-patch parsing. SubagentCoordinator now lives
+in application/delegation beside AgentCoordinator. The previous support paths
+had separated concrete owners from their primary collaborators. Imports and
+existing tests now use the concern directories directly, with no forwarding
+modules. This is an internal source organization change; it does not reduce the
+facade's size or change runtime behavior.
+
+Full CI passed: 2,080 Bun tests plus 71 EoH tests (2,151 total), zero failures,
+including type checking, import ordering, warning ratchet, formatting, dead-code,
+unresolved-dependency and cycle checks. No new behavior-only-for-relocation tests
+were added. Source, scripts, and docs have no references to the three old paths.
+The architecture overview documents their new homes.
+
+## Preserve diagnostic access after mutation failures
+
+Failure-loop path buckets now use an encoded tool/path pair. Previously repeated
+edit failures on a file also blocked reading that file, preventing a diagnostic
+step; a successful read could conversely erase the edit's path failures. Reads
+now remain available while the failing operation retains its own history.
+Signature and category buckets were already tool-specific and remain unchanged.
+Paths retain their existing lexical identity; this does not add filesystem alias
+resolution. The guard is still opt-in through the existing failure policy.
+
+A regression failed before the fix and now verifies diagnostic reads, retained
+edit failures after a read, another path remaining available, and recovery after
+a successful edit. All 27 focused guard tests pass. Full CI passed: 2,080 Bun
+tests plus 71 EoH tests (2,151 total), zero failures, including static and docs
+gates. This verifies recovery-path availability, not live-agent task quality.
+
+## Independent duplicate and failure guard controls
+
+Disabling duplicate detection previously returned early from checkToolCall,
+which silently disabled the separately enabled failure guard. The duplicate
+threshold now gates only duplicate accounting/blocking; signature, path, and
+error-category failure checks still run when their own threshold is enabled.
+Runtime configuration already passes these controls independently, so this
+corrects the detector without changing defaults or the umbrella policy switch.
+
+A regression failed before the change and now exercises all three failure
+buckets with duplicateThreshold zero, then verifies successful recovery clears
+the applicable stale state. All 26 focused guard tests pass. Full CI passed:
+2,079 Bun tests plus 71 EoH tests (2,150 total), zero failures, including type,
+lint-ratchet, formatting, dependency, and documentation checks. This verifies
+configuration behavior; it does not claim a live-model quality improvement.
+
+## Stable repeated-tool identity and malformed argument recovery
+
+Batch-loop detection now shares one tolerant argument canonicalizer with the
+pre-execution guard. Invalid JSON retains its raw identity instead of throwing
+from post-turn detection; tool execution remains responsible for validation.
+Batch identity sorts encoded name/argument pairs independently of provider IDs,
+so reordering same-tool calls cannot hide a repeated batch. Duplicate counts
+remain significant. Canonical JSON objects use a null prototype so an own
+`__proto__` field is retained as data rather than disappearing from comparison.
+
+Three regressions failed before the fix and pass afterward: malformed repeated
+arguments with a corrected-call escape, reordered/new-ID batches with preserved
+multiplicity, and prototype-named fields with different values. All 25 focused
+guard tests pass. Full CI passed: 2,078 Bun tests plus 71 EoH tests (2,149 total),
+zero failures, including type, warning-ratchet, format, dependency, and docs gates.
+This establishes guard behavior, not an increase in live-model task success.
+
+Research refresh (2026-11-10): the abstract of
+[LoopsBench v2](https://arxiv.org/abs/2608.00267v2) describes long-horizon tasks
+as separately testable dependency units and retains completed units as regression
+obligations. Only the abstract was reviewed; no benchmark was run or result
+replicated. The project inference is to extend future long-goal evaluations with
+prerequisite and retained-success checks, rather than infer agent quality from
+these guard tests. The abstract of the
+[eleven-system harness source study](https://arxiv.org/abs/2609.00006)
+also includes Pi among the systems examined; its implementation recommendations
+have not been audited against Logician and are not adopted as requirements here.
+
+## Bound retained SSE framing state
+
+SseDataDecoder now limits retained data plus an unfinished line to 8 MiB of decoded
+UTF-8 bytes by default, with a validated constructor override for direct decoder
+users. It counts multibyte text and multiline separators, resets event accounting
+at dispatch, and rejects oversized framing with a non-retryable client error.
+The backend's existing reader-finally cleanup cancels the provider on rejection.
+This bounds framing state, not total generated content, transport-buffer allocation,
+or process RSS; body/output accumulation remains a separate concern.
+
+Delimiter scanning now examines only newly decoded text rather than splitting
+and rescanning an accumulated partial line. Byte accounting is incremental. CRLF
+and UTF-8 boundary handling retain their existing framing tests.
+
+Boundary tests cover long/fragmented lines, multibyte payloads, multiline retained
+state, repeated completed events, and invalid constructor limits. A real loopback
+stream exceeds the default while leaving its body open, verifies explicit failure,
+and observes upstream cancellation. All nineteen focused framing/provider tests
+pass. Full CI passed: 2,075 Bun tests plus 71 EoH tests (2,146 total), zero
+failures, with type, lint-ratchet, formatting, dependency, and documentation checks.
+
+## Decode complete SSE data events before provider JSON
+
+The backend parsed only lines beginning with data followed by colon-space and
+parsed each line independently. That dropped valid no-space fields, multiline
+JSON events, and CR-only framing. A dedicated SseDataDecoder now owns incremental
+UTF-8 decoding, line boundaries across reads, comment/metadata skipping, optional
+single-space removal, and multiline data joining. The backend consumes complete
+data payloads, then applies JSON/tool-call/callback handling and terminal markers.
+Incomplete trailing events are not dispatched without a blank-line boundary.
+
+The implementation follows the primary
+[WHATWG SSE parsing rules](https://html.spec.whatwg.org/multipage/server-sent-events.html#parsing-an-event-stream),
+refreshed 2026-11-10. This is a data-event decoder for an existing request, not a
+browser EventSource implementation: it does not add reconnection or event-ID state.
+
+A loopback regression failed before the fix and now reads pretty multiline JSON
+with no-space data fields under LF/CRLF/CR line endings. Decoder tests split UTF-8
+and CRLF at byte boundaries, preserve payload whitespace, ignore metadata-only
+events, and require event termination. All seventeen focused framing/provider
+lifecycle tests pass. Full CI passed: 2,073 Bun tests plus 71 EoH tests (2,144 total), zero
+failures, including typecheck, lint, formatting, dead-code and documentation
+gates.
+
+## Accumulate streamed tool calls by validated provider identity
+
+The backend previously indexed an array directly with provider-supplied tool-call
+indexes. Invalid property keys could disappear from final filtering or address
+array prototype properties, while a large numeric index created a huge sparse
+array for subsequent scans. A dedicated StreamedToolCalls owner now validates
+non-negative safe integer indexes and stores calls in a Map. Snapshots sort actual
+entries without scanning absent indexes and return independent ToolCall objects.
+
+Fallback IDs derive from original provider indexes in early events, snapshots,
+and final results, fixing sparse-index renumbering at finalization. Final empty
+arguments retain the existing {} fallback while partial snapshots retain empty
+arguments. Debugger assembled events use a separate raw snapshot preserving
+pre-normalization arguments/IDs and unnamed accumulators; full CI caught and
+corrected an initial trace-normalization regression. Content assembly, early-event timing, and caller callback ownership
+remain in the backend.
+
+Real loopback regressions exercise index 2147483647, out-of-order tool chunks,
+fragmented arguments, stable fallback IDs, and independent earlier snapshots.
+Invalid negative/fractional/string/prototype/null/missing/unsafe indexes explicitly
+fail as non-retryable client errors; array prototype arguments stay untouched.
+All sixteen focused tool-call/provider-lifecycle tests pass. Full CI passed: 2,070 Bun tests plus 71 EoH tests (2,141 total), zero
+failures, including typecheck, lint, formatting, dead-code and documentation
+gates. This avoids sparse-index allocation/scanning, not a bound
+on total generated response size or distinct tool-call count.
+
+## Separate malformed SSE frames from host callback failures
+
+The SSE parser caught an entire chunk-processing block, including host callbacks,
+and treated every exception as skippable JSON parsing failure. Its catch now covers
+JSON decoding only; non-object frames are explicitly skipped. Errors from delta,
+snapshot, tool-start, and other host callbacks propagate through the surrounding
+reader cleanup instead of silently dropping state and continuing generation.
+Dynamic decoded field handling otherwise retains its existing contract.
+
+Three real loopback regressions throw markers from onDelta/onSnapshot/onToolCallStart,
+check original error identity, and verify upstream body cancellation. All three
+failed before the fix and now pass. Another test verifies malformed JSON, null,
+and array frames remain skippable before valid content. All fourteen focused
+provider lifecycle tests pass. Full CI passed: 2,068 Bun tests plus 71 EoH tests (2,139 total), zero
+failures, including typecheck, lint, formatting, dead-code and documentation
+gates.
+
+## Bound provider HTTP error-body capture and idle waiting
+
+Streaming generation used response.text() for HTTP errors after releasing the
+header deadline. An error body could remain open indefinitely or grow without a
+diagnostic bound. A dedicated response-body module now captures at most 64 KiB
+plus a bounded annotation, applies the configured stream-idle deadline between
+reads, and cancels/releases its reader on exit. It also owns the existing idle
+read helper shared with successful SSE consumption.
+
+An idle-limited body retains captured text with an incomplete-body annotation,
+then goes through the normal HTTP classifier. Thus a stalled 429 still produces
+rate_limit and honors Retry-After rather than losing known status to an unrelated
+timeout category. Caller/request aborts propagate instead of becoming truncated
+HTTP diagnostics. Zero idle timeout retains its explicit disabled semantics.
+This is a byte/idle bound, not a total elapsed-time bound on a continuously active
+body; remote compaction retains its separate whole-request deadline.
+
+Two real loopback tests cover a partial 429 body that never closes and an oversized
+400 body that remains open. They verify category/header/text fidelity, capture
+bounds, and upstream cancellation. All ten focused deadline/body tests pass.
+Full CI passed: 2,064 Bun tests plus 71 EoH tests (2,135 total), zero
+failures, including typecheck, lint, formatting, dead-code and documentation
+gates.
+
+## Finish SSE responses at the terminal marker and release their reader
+
+The provider stream parser ignored [DONE] and waited for transport EOF. A provider
+that sent a complete response but left its body open could therefore hold the
+agent until the idle guard fired, turning completed work into a retryable timeout.
+The terminal marker now exits the read loop. A finally block cancels and releases
+the response reader on terminal completion, normal EOF, or read failure, preserving
+all content/usage received before completion.
+
+A real loopback SSE test sends completed text/usage and [DONE] but intentionally
+keeps the body open. It failed at the idle timeout before the fix and now returns
+the completed result and verifies upstream body cancellation. All eight focused
+provider deadline/completion tests pass. Full CI passed: 2,062 Bun tests plus 71 EoH tests (2,133 total), zero
+failures, including typecheck, lint, formatting, dead-code and documentation
+gates. Stalled HTTP error-body handling remains a separate audit item discovered
+alongside this terminal-stream issue.
+
+## Release the provider header deadline when headers arrive
+
+The initial-response guard used AbortSignal.timeout inside the signal passed to
+fetch. That signal remained attached to the response body after headers arrived,
+so a healthy stream could be aborted when the header deadline expired (30 seconds
+by default), regardless of its separate idle timeout. The guard now uses a
+clearable owned timer and releases it in fetch's finally path once headers arrive
+or fetch fails. Caller/per-request cancellation signals remain attached to the
+body; stream-idle handling is unchanged.
+
+A real loopback SSE regression delivers immediate headers/content and completes
+its healthy body after 250 ms with a 100 ms header deadline. It failed at the old
+header deadline before the fix and now completes. A second test cancels from the
+first delta and verifies caller cancellation still reaches a wedged body. Existing
+no-header, idle-stream, healthy-stream, and deadline-option tests also pass (seven
+focused tests). Full CI passed: 2,061 Bun tests plus 71 EoH tests (2,132 total), zero
+failures, including typecheck, lint, formatting, dead-code and documentation
+gates.
+
+## Validate provider deadline options before timer construction
+
+OpenAIBackend now validates initial-response and stream-idle timeout options as
+finite numeric values in 0..2147483647 ms. Undefined retains the established
+default; zero retains disabled behavior; positive fractions round upward before
+reaching the runtime timer APIs. Negative/nonfinite/overflowing values and dynamic
+strings/booleans/null reject at construction rather than overflowing into a short
+timer, silently disabling a guard, or failing during a request.
+
+The invalid-option table failed before the fix and now covers both deadline
+fields. Accepted zero/default/fraction/max values also survive model cloning.
+A real loopback request verifies a fractional initial deadline still becomes a
+retryable BackendError timeout. Existing initial-response, idle-stream, and healthy
+stream cases remain green (five focused tests). Full CI passed: 2,059 Bun tests plus 71 EoH tests (2,130 total), zero
+failures, including typecheck, lint, formatting, dead-code and documentation
+gates. Caller-supplied AbortSignals keep their own lifetime semantics.
+
+## Share provider-message evidence with legacy error recovery
+
+OutputGuard's untyped-Error fallback still matched generic context/too-long words
+after typed HTTP classification was tightened. Moved poisoned-history and bounded
+overflow message evidence into one classifier consumed by both paths. OutputGuard
+now imports the error contract directly, without loading the HTTP implementation.
+Typed BackendError categories remain authoritative; explicit legacy rate-limit/429
+wording precedes overflow evidence, while poisoned-history evidence retains its
+terminal handling.
+
+Unrelated context-service/configuration and request-ID-length messages now use
+unknown-error handling (one safety retry when enabled, then abort) rather than
+compaction. Existing other legacy transient/retry keyword handling is unchanged.
+Two regressions failed before the fix and now verify those bounded outcomes,
+rate-limit precedence, and typed client authority. All 27 focused provider-error
+and output-guard tests pass. Full CI passed: 2,057 Bun tests plus 71 EoH tests (2,128 total), zero
+failures, including typecheck, lint, formatting, dead-code and documentation
+gates.
+
+## Classify provider recovery from status and explicit overflow evidence
+
+HTTP error classification previously treated any context mention as context_full
+before examining rate-limit/authentication status. It now gives 401/403 client
+failure and 429 rate-limit/Retry-After semantics precedence over incidental body
+text. Body-based overflow recognition uses bounded context/prompt/input capacity
+phrases and normalized provider codes instead of the generic word context or an
+unqualified too-long phrase. Unrelated context-service/configuration errors retain
+their client/transient status semantics.
+
+Two regression tables failed before the fix. They cover authentication wording,
+rate limiting with Retry-After, unknown context fields, service unavailability,
+invalid n_ctx, unrelated request-ID length, common overflow-shaped messages/codes,
+and poisoned tool-call history. All 25 focused classifier/output-guard tests pass.
+This changes typed HTTP error classification; OutputGuard's separate fallback for
+untyped legacy Error messages is unchanged and remains an audit item. Full CI
+passed: 2,055 Bun tests plus 71 EoH tests (2,126 total), zero failures,
+including typecheck, lint, formatting, dead-code and documentation gates.
+
+## Separate provider failure semantics from HTTP transport
+
+Moved BackendError, its category contract, HTTP/network classifiers, and
+Retry-After parsing into providers/backend-errors.ts. The HTTP backend imports
+that owner and re-exports the existing public symbols, preserving import paths
+and constructor identity for retries and context-full recovery. Request creation,
+streaming, provider response normalization, and remote operations remain in the
+backend module.
+
+This is a behavior-preserving ownership extraction: classification ordering,
+message matching, retry eligibility, and delay bounds are unchanged. The HTTP
+backend is now 761 lines, with the 148-line error contract/classifier independently
+navigable and reusable without requiring its HTTP implementation. No tests were
+added merely to mirror moved code. All eighteen focused provider tests pass.
+Full CI passed: 2,053 Bun tests plus 71 EoH tests (2,124 total), zero
+failures, including typecheck, lint, formatting, dead-code and documentation
+gates.
+
+## Complete explicit outcome metadata for native editing
+
+Native edit now returns ToolResult on every path. Replacement/hashline successes
+and no-ops explicitly set isError:false, while argument/access/read/staleness
+preconditions explicitly fail. Existing native/parse errors retain isError:true
+and mutation receipts. Arbitrary error words in successful diffs no longer reach
+Auto as an unclassified string or a result missing outcome metadata.
+
+Registry-level regressions run real replacement and hashline edits whose diff
+contains Error/traceback text, verify explicit success and applied/changed receipts,
+and check unread/stale guards explicitly fail. Both new cases and all eleven
+existing hashline/diagnostics cases pass (thirteen focused tests). Full CI passed: 2,053 Bun tests plus 71 EoH tests (2,124 total), zero
+failures, including typecheck, lint, formatting, dead-code and documentation
+gates. Read, write, and edit now agree on explicit native
+outcomes, while legacy external string-tool compatibility remains in the core.
+
+## Mark successful reads explicitly despite arbitrary diagnostic text
+
+The read tool now returns explicit isError:false for successful files, directories,
+container resources, internal resources, and conflict views, retaining display
+content unchanged. Errors already returned isError:true. This prevents Auto's
+legacy string classifier from treating error/traceback words in logs, documentation,
+source text, or resource records as a failed read. Formatter exceptions such as
+out-of-range pagination still reach the existing error result.
+
+A registry-level regression reads failure words from a direct file, archive member,
+and SQLite row, verifies explicit success, checks directory success, and verifies
+explicit failure for a missing file, binary content, and out-of-range offset.
+All 39 focused read-outcome, resource, and native-edit tests pass. Full CI passed: 2,051 Bun tests plus 71 EoH tests (2,122 total), zero
+failures, including typecheck, lint, formatting, dead-code and documentation
+gates. The core's existing explicit-outcome tests establish
+that Auto honors these flags; this turn does not claim a new live-model score.
+
+## Read file payloads asynchronously and retain their observed metadata
+
+Direct resource reads previously used readFileSync for the whole payload. They
+now use cancellable asynchronous file I/O, then verify size/mtime/inode/device
+against the pre-read stat before presenting a snapshot. Payload bytes are still
+read in full for native edit anchors; this is not bounded-memory pagination or a
+claim that formatting/native snapshot CPU work is nonblocking.
+
+Direct file results carry observed size/mtime metadata. Read tracking accepts
+that snapshot rather than sampling fresh disk state after asynchronous native
+store initialization. Thus a change during initialization cannot make old returned
+content look freshly observed. Metadata checks are best-effort filesystem race
+detection, not transactional snapshot guarantees. Container tracking retains its
+existing behavior.
+
+Cancellation is checked after native-store initialization and again before read
+formatting/tracker publication. Controlled lifetime regressions hold native-store
+initialization: an intervening external file change remains stale after the read,
+and cancellation publishes neither native anchor nor read permission. Both new
+tests and all 54 focused resource/native-edit/archive/SQLite tests pass. Full CI
+passed: 2,050 Bun tests plus 71 EoH tests (2,121 total), zero failures,
+including typecheck, lint, formatting, dead-code and documentation gates.
+
+## Own async diagnostic refresh publication in bridge setup
+
+MCP notices previously launched an unowned getState().then callback: a result could
+update a disposed TUI, and rejection had no observer. Bridge setup now owns an MCP
+refresh controller and disposes it with subscriptions and Git monitoring. Status
+read failure is observed as best-effort diagnostics; late results cannot publish
+after disposal. The underlying status API has no cancellation parameter, so this
+suppresses publication rather than claiming to abort its internal work.
+
+Extracted AsyncRefresh from GitStatusMonitor's tested coalescing lifecycle. It
+owns one reader at a time, a dirty follow-up, the completion-microtask boundary,
+abort signal, rejection handling, and disposal publication checks. GitStatusMonitor
+retains its public adapter/interface; MCP uses the same owner. MCP status formatting
+has one factory shared by setup and standalone event dispatch. Standalone dispatch
+retains its existing unscoped lifetime while observing failures; production setup
+supplies the owned refresh callback.
+
+Three bridge integration regressions exercise a normal MCP status result,
+close-before-completion, and a rejected read. Existing Git tests verify burst
+coalescing, disposal, and the completion-boundary follow-up through the extracted
+owner. All twelve focused bridge/Git lifecycle tests pass. Full CI passed: 2,048 Bun tests plus 71 EoH tests (2,119 total), zero
+failures, including typecheck, lint, formatting, dead-code and documentation
+gates.
+
+## Keep delayed startup banners within the empty-transcript lifetime
+
+Bridge setup checked whether history was empty before awaiting its Git version
+read, then inserted the startup banner without rechecking. A user turn arriving
+during that await could therefore receive a late startup banner in its transcript.
+Setup now rechecks current turns after the read and before formatting/publication.
+An owned AbortController also cancels the startup Git read on bridge disposal,
+separately from the footer monitor's own cancellation lifetime.
+
+Regressions hold Git completion and then either start a turn, dispose setup, or
+leave the transcript empty. Before the fix, the turn case received a late banner
+and the disposal case had no cancelled startup signal. Both now pass, while the
+empty case still receives its normal banner. Tests initialize the real theme so
+a formatter error cannot mask banner behavior. All five focused setup/version
+checks pass. Full CI passed: 2,045 Bun tests plus 71 EoH tests (2,116 total), zero
+failures, including typecheck, lint, formatting, dead-code and documentation
+gates.
+
+## Avoid full diff diagnostics for Git version labels
+
+Startup/status version labels previously called the full footer reader, including
+untracked-file enumeration and a separate git diff --numstat process whose output
+was discarded. The shared reader now has an internal lightweight mode for version
+labels: one porcelain status/branch read with --untracked-files=no, without diff
+statistics. Full footer snapshots retain their existing detailed behavior.
+Version label formatting and tracked-file dirty semantics are unchanged; optional
+cwd/signal arguments also make their read scope explicit.
+
+A subprocess regression runs the actual helper against an instrumented Git
+executable, verifies the label, and records exact command arguments. It failed
+before the change with the extra diff read and now verifies one lightweight
+status command. This establishes avoided process/work scope, not a universal
+startup-latency percentage. All six focused Git version/status tests pass. Full CI
+passed: 2,042 Bun tests plus 71 EoH tests (2,113 total), zero failures,
+including typecheck, lint, formatting, dead-code and documentation gates.
+
+## Drain Git footer refreshes requested at completion boundaries
+
+GitStatusMonitor coalesced refreshes during a read, but a publication callback could
+queue a microtask after flush's loop finished and before its finally callback
+cleared running. That refresh set dirty while seeing the old promise, then lost
+its request when running was cleared. The completion callback now starts and
+awaits a dirty follow-up unless disposed, preserving one reader at a time and the
+original refresh promise's drain semantics.
+
+A deterministic regression queues refresh from the publication microtask boundary;
+it failed before the fix with only the first read published, and now observes both
+reads before the original promise settles. Another regression requests refresh
+and disposes at the same boundary, verifying no follow-up reader starts. Existing
+burst coalescing and abort/publication suppression checks remain green. All five
+focused Git status tests pass. Full CI passed: 2,041 Bun tests plus 71 EoH tests (2,112 total), zero
+failures, including typecheck, lint, formatting, dead-code and documentation
+gates.
+
+## Settle failed MCP loading and observe background rejection
+
+MCP discovery inferred loading from a memoized promise and loaded:false. After a
+rejection that combination persisted forever. It now tracks settlement separately
+and exposes attempted state, so transport or publication failure stops the loading
+indicator without misreporting success. The same memoized rejection remains
+available to explicit callers; this does not introduce automatic retries.
+
+ToolRouter constructor prewarming now observes rejection and emits a warning while
+alive, rather than leaving the rejected promise unhandled. Runtime status reads
+use attempted state to decide whether to initiate lazy loading, avoiding repeated
+error reporting of an already-attempted one-shot failure on each status request.
+
+Three owner regressions fail transport loading, tool publication, and context
+publication, then verify settled/unsuccessful state, original error identity,
+shared promise, and one load attempt. A router-level constructor-prewarm regression
+verifies failure observation, warning content, status getters, and cached explicit
+rejection. All thirteen discovery-owner tests pass; all 37 focused owner/runtime
+checks passed before adding the constructor regression. Full CI passed: 2,039 Bun tests plus 71 EoH tests (2,110 total), zero
+failures, including typecheck, lint, formatting, dead-code and documentation
+gates.
+
+## Stop MCP publication at reentrant shutdown boundaries
+
+Discovery already suppressed an asynchronous load result after close, but its
+synchronous publication callbacks could themselves close/dispose the owner. It
+would then continue adding tools, refresh context, set loaded, and emit a completion
+notice. Lifetime is now rechecked after reading current names, after each tool
+addition, and after context refresh. Tools published before shutdown are not
+rolled back; no subsequent callback or completion notice is dispatched.
+Duplicate names within a discovered batch are also tracked as they are added.
+
+Close immediately ends admission and memoizes one cleanup promise, so concurrent
+or repeated closes share registry cleanup and its outcome. Cleanup starts through
+the memoized promise, preserving identity before callbacks can reenter it.
+
+Six regressions close/dispose from each publication callback boundary. All six
+failed before the fix and now pass, checking exact added-tool prefixes, context
+callback counts, absent completion notices, and unset loaded state. Another test
+verifies shared cleanup identity, one close operation, and immediate rejection of
+new load admission. All 34 focused discovery/runtime-delivery tests pass. Full CI
+passed: 2,035 Bun tests plus 71 EoH tests (2,106 total), zero failures,
+including typecheck, lint, formatting, dead-code and documentation gates.
+
+## Give MCP tool discovery a concrete lifecycle owner
+
+Extracted McpToolDiscovery from ToolRouter. It owns one-shot load coalescing,
+loading/loaded status, server/error/context snapshots, tool/context publication,
+completion notice, and suppression after shutdown. ToolRouter supplies registry,
+current tool names, and publication callbacks while retaining routing, device
+mounting, registry configuration commands, and resource-catalog composition.
+Removed the unused generic ToolProvider abstraction: no other provider implemented
+or consumed it, and the concrete owner expresses the actual lifecycle.
+
+Closing MCP discovery now marks its publication lifetime closed even when callers
+invoke closeMcp separately from closing the whole router. A pending registry load
+can finish, but cannot add tools, refresh context, update counts, or emit a loaded
+notice afterward. Existing process cleanup remains owned by McpServerRegistry.
+This does not add reconnection/retry semantics or change config enable/disable.
+
+New owner regressions verify concurrent callers share one load, successful tools
+and connection-error context publish once, close-before-completion suppresses all
+late state/publication, and later load requests do not restart a closed owner.
+All 27 focused discovery/runtime-delivery tests pass; the initial 29-case runtime
+and MCP-context check also passed. Full CI passed: 2,028 Bun tests plus 71 EoH tests (2,099 total), zero
+failures, including typecheck, lint, formatting, dead-code and documentation
+gates.
+
+## Validate sandbox profiles at policy and command-construction boundaries
+
+ToolRouter's session mode setter already rejected invalid profiles, but the
+exported default setter and Bubblewrap command builder did not. The sandbox tool
+also trusted its injected getProfile callback. An invalid dynamic value could
+therefore reach the builder without matching either namespace-policy branch.
+A shared assertion now validates default-policy updates, session-policy updates,
+command construction, and the tool's resolved policy before probing or launch.
+Invalid input cannot change the previous default or silently select partial
+isolation. The private execution helper is reached through that validated tool
+boundary; it is not a separately exported public API.
+
+One regression exercises undefined/null, booleans, empty/uppercase/unknown strings,
+objects, and arrays across default mutation, builder construction, and dynamic
+tool execution. It checks unchanged default state and rejection in every path.
+All twelve focused sandbox-runtime/direct-command tests pass, including existing
+real execution checks. Full CI passed: 2,026 Bun tests plus 71 EoH tests (2,097 total), zero
+failures, including typecheck, lint, formatting, dead-code and documentation
+gates. The scope
+remains /sandbox and the sandbox device; ordinary host tools keep their own
+execution policies.
+
+## End transient runtime indicators with their owning lifetimes
+
+RuntimeActivity retained retry/repair indicators after agent_end, and the runtime
+conversation-reset hook only cleared token count. Run start/end now clear retry
+and repair state. A conversation reset clears token count/maximum, run indicators,
+and subagent tracking, and publishes the reset status when a phase is available.
+The public runtime reset already rejects active work, so this full reset does not
+silently hide a legitimately running worker.
+
+Main-run completion does not clear active subagents: delegated work owns its own
+start/end events and can outlive that run. Their count changes only with worker
+lifecycle events or an authorized idle conversation reset. This avoids replacing
+one stale-state problem with an inaccurate zero-worker projection.
+
+Regressions cover completed/cancelled/failed terminal runs with retry/repair state,
+preservation of an independently active worker until its end event, and a full
+conversation activity reset including published status and context limits. All
+thirteen focused activity/lifecycle tests pass. Full CI passed: 2,025 Bun tests plus 71 EoH tests (2,096 total), zero
+failures, including typecheck, lint, formatting, dead-code and documentation
+gates.
+
+## Carry explicit native write outcomes instead of inferring them from content
+
+Native filesystem, archive, and SQLite writes now return explicit ToolResult
+isError true/false alongside their existing display text. Successful overwrite
+output can contain arbitrary highlighted file content, including error/traceback
+words; it must not become an Auto failure merely because those words appear.
+Read-before-write and stale-read guards now explicitly fail even when their text
+does not match the legacy failure heuristic. No-op, creation, append, truncated
+success display, and container success all explicitly succeed.
+
+Unsupported resource options and structured-write exceptions explicitly fail.
+Custom internal-URL backends returning legacy strings retain their existing
+contract and fallback classification; this does not infer their outcome from a
+new heuristic. Device dispatch remains routed through the registry.
+
+Registry-level regressions cover error words in successful overwrite content,
+no-op/append success, unread/stale guards, archive success/unsupported append, and
+SQLite success/malformed input. Both new tests pass, as do all 64 focused existing
+resource, archive/SQLite, queue, and protocol-handler tests. Full CI passed: 2,021 Bun tests plus 71 EoH tests (2,092 total), zero
+failures, including typecheck, lint, formatting, dead-code and documentation
+gates.
+
+## Distinguish empty-file creation from an unchanged existing file
+
+MutationSession's no-op check compared before/after content hashes only. For a
+new empty file both representations are empty strings, so native write reported
+no change and left the requested file absent. New-file intent now participates in
+change detection. Empty creation reaches the existing missing-file precondition
+and atomic commit, records one affected file and zero changed lines, and reports
+creation through the native write tool. Existing empty-to-empty updates remain
+no-ops; repeated creation intent still rejects an existing destination.
+
+Two regressions failed before the fix: direct MutationSession creation and native
+write through ToolRegistry. They now verify actual empty-file existence, accurate
+applied/changed/affected-file/line evidence, duplicate-creation rejection, existing
+empty no-op behavior, and the public zero-lines/zero-bytes creation result. All
+fourteen focused atomic/queue/native-write tests pass. Full CI passed: 2,019 Bun tests plus 71 EoH tests (2,090 total), zero
+failures, including typecheck, lint, formatting, dead-code and documentation
+gates.
+
+## Preserve committed mutations when later processing fails
+
+MutationSession apply/delete/move previously returned applied:false and zero
+affected files for any error in a broad try block, including snapshot bookkeeping
+or diff generation after the destructive filesystem operation had succeeded.
+Each now records the commit boundary immediately after write/unlink/rename and
+preserves applied/affected-file evidence on subsequent failure. Move errors refer
+to the destination after a committed move; diagnostics distinguish post-commit
+processing failure from a failed mutation. A second diff-generation failure while
+building a write-error result falls back to an empty diff instead of discarding
+the mutation result entirely.
+
+Atomic replacement now restores permissions on the temporary file before rename.
+Thus a permission-setting error occurs before commit, rather than causing the
+primitive to reject after the destination was already replaced. This is receipt
+fidelity for known operation completion, not rollback or proof of external effect
+state after ambiguous filesystem failures. Higher-level multi-operation effects
+retain their separate receipt semantics.
+
+Three regressions inject snapshot-bookkeeping failure after apply/delete/move and
+compare applied status, affected-file counts, errors, and move destination against
+actual disk state. All three failed before the fix and now pass. All eighteen
+focused atomic/native-edit tests pass. Full CI passed: 2,017 Bun tests plus 71 EoH tests (2,088 total), zero
+failures, including typecheck, lint, formatting, dead-code and documentation
+gates.
+
+## Make post-edit syntax checks parse-only
+
+The post-edit parse check previously launched npx tsx and imported the edited
+module. That could execute arbitrary top-level application behavior, resolve
+project imports, wait for runtime work, and misclassify thrown SyntaxError text as
+a syntax regression. It now scans source with Bun.Transpiler using the matching
+JS/JSX/TS/TSX loader. No edited-module execution or dependency resolution occurs.
+Bun hosts parse directly; Node hosts use a fixed Bun helper program and separate
+path/loader arguments, preserving Node support without package downloads.
+Unsupported extensions, missing files, or an unavailable helper remain best-effort
+null results. This is syntax inspection, not type checking or runtime validation.
+
+The implementation follows the primary
+[Bun Transpiler documentation](https://bun.sh/docs/runtime/transpiler), refreshed
+2026-11-10. Tests cover all eight supported extensions, invalid syntax, typed JSX,
+missing imports, unsupported/missing files, top-level writes and runtime errors
+that must never execute, plus actual Node-host fallback and quote/space paths.
+All thirteen focused parser/native-edit tests pass. Full CI passed: 2,014 Bun tests plus 71 EoH tests (2,085 total), zero
+failures, including typecheck, lint, formatting, dead-code and documentation
+gates. Partial-mutation receipt fidelity remains a separate audit item;
+this execution issue took priority when found during that inspection.
+
+## Carry mutation cancellation through the pre-commit boundary
+
+Native write/edit now pass their execution signal into MutationSession's path
+policy. Apply checks the owner and optional per-write signal together, forwards
+the resulting lifetime to atomicWriteFile, and rejects pre-cancelled work. Delete
+checks before removal; move checks again after asynchronous destination-directory
+creation and before rename. These guards prevent late native planning from
+starting another owned mutation after cancellation.
+
+Atomic replacement checks cancellation at entry, before temporary-file creation,
+and immediately before destination rename. Cancellation after preparation removes
+the temporary file through the existing finally cleanup. Append checks at entry
+and after asynchronous metadata validation before submitting appendFile; both
+normal write append paths supply the tool signal. A filesystem operation already
+submitted may complete: these are pre-commit guards, not rollback or cancellation
+of kernel filesystem work. Archive/SQLite and custom URL-backend active writes
+retain their separate implementation lifetimes; their queue guards remain in place.
+
+A deterministic primitive regression aborts when its expected-content precondition
+is read after temporary-file preparation, verifies unchanged destination and temp
+cleanup, then checks pre-aborted creation. Session/append coverage rejects cancelled
+apply/delete/move/append and independently cancelled per-write options under a live
+owner. All twenty focused atomic, native-edit, and queue tests pass. Full CI
+passed: 2,012 Bun tests plus 71 EoH tests (2,083 total), zero failures,
+including typecheck, lint, formatting, dead-code and documentation gates.
+
+## Honor atomic replacement content and creation preconditions
+
+The shared atomicWriteFile primitive accepted expectedContent but explicitly
+skipped verification, assuming the earlier read-tracker check was sufficient.
+That check precedes asynchronous temporary-file preparation and does not enforce
+the primitive's advertised precondition. The primitive now compares current
+content after writing/flushing/closing its temporary file and before rename,
+unless the caller explicitly opts out. Mismatch rejects and removes the temp file.
+
+MutationSession also forwards new-file intent as expectedMissing, and normal write
+proposals now identify new files. Creation uses the missing-file precondition;
+existing-file replacement uses exact expected content. An explicit skipContentCheck
+retains its documented opt-out. This is best-effort stale detection before commit,
+not cross-process compare-and-swap: another writer can still race the final check
+and rename. It does not resolve the separate active-mutation cancellation audit.
+
+A regression failed before the fix when wrong expected content silently overwrote
+external data. It now verifies rejection, preserved content, temp cleanup, and a
+matching replacement. Another test covers successful creation, rejection when the
+target already exists, explicit content-check bypass, and cleanup. All eighteen
+focused atomic-write, native-edit, and mutation-queue tests pass. Full CI passed: 2,010 Bun tests plus 71 EoH tests (2,081 total), zero
+failures, including typecheck, lint, formatting, dead-code and documentation
+gates.
+
+## Separate native edit-engine ownership from the tool interface
+
+Moved the native replacement/hashline adapters into tools/support/native-edit.ts.
+That module owns native store/session creation, hashline header-path validation,
+native-to-MutationSession proposal conversion, mutation receipt aggregation,
+diff generation, and session cleanup. The edit tool retains schema/prompt
+metadata, argument normalization, path/access/read checks, queue admission,
+post-edit parse checks, and user-facing ToolResult formatting.
+
+The existing Edit type remains exported from the old tool path through a type
+re-export. Native loading remains lazy inside execution helpers; tool definition
+construction does not initialize the addon. Engine behavior and mutation/receipt
+contracts are preserved. The tool module is 345 lines, with the 353-line engine
+adapter now independently navigable behind its execution interface.
+
+All sixteen focused hashline/diagnostics and file-queue tests pass. No tests were
+added only to mirror the extraction. Full CI passed: 2,008 Bun tests plus 71 EoH tests (2,079 total), zero
+failures, including typecheck, lint, formatting, dead-code and documentation
+gates.
+The recorded long soak remains evidence for its earlier source snapshot.
+
+## Put structured-resource write dispatch behind one interface
+
+Moved archive-member and SQLite-row write dispatch from the native write tool to
+its support/structured-write.ts module. The dispatch interface owns selector
+recognition, append restrictions, container read/staleness policy, allowed-path
+checks, queue admission with cancellation, operation selection, and result/error
+formatting. It returns undefined for ordinary paths, preserving their direct
+file-write flow without an added asynchronous yield.
+
+The write tool now composes URL routing, one structured-resource dispatch, and
+normal filesystem mutation. Archive/SQLite implementation dependencies no longer
+sit in the ordinary file-write module. The write tool is 287 lines; the extracted
+owner is 131 lines. This is an ownership refactor with existing result contracts,
+not a new storage backend or change to permission/sandbox scope.
+
+All 48 focused archive/SQLite, resource-routing, and mutation-queue tests pass.
+No tests were added merely to mirror the relocation. Full CI passed: 2,008 Bun tests plus 71 EoH tests (2,079 total), zero
+failures, including typecheck, lint, formatting, dead-code and documentation
+gates. The preceding 500-turn soak source fingerprint predates this
+extraction and remains historical evidence for its recorded source snapshot.
+
+## Refresh sustained runtime evidence and separate reliability from quality
+
+On 2026-11-10, reran `bun run bench:harness-soak 500 250 50` after the recent
+settings, task-policy, permission, scheduling, and file-queue changes. It passed
+500 independently journaled tool steps, 1,000 scripted HTTP requests, and nine
+provider-confirmed disk-history restores in 255.748 seconds. Four scheduled
+compactions saved 7,185, 3,202, 4,300, and 2,191 tokens; five were no-ops. The 181
+compaction notifications also include automatic compaction. Max request size was
+73,355 characters. All sampled FD counts were 17, ending at 14 after shutdown.
+Heap samples started at 8.26 MiB, ended at 15.42 MiB, and peaked at 25.12 MiB;
+event-loop lag p95 was 0.571 ms, max 23.638 ms. This bounded observation is not a
+leak proof or controlled performance comparison.
+
+Report: `/tmp/logician-harness-soak-sCEwBZ/soak-report.json`, with its sidecar
+source manifest. Bun 1.4.4, Linux x64, dirty worktree. The 865-file scoped source
+fingerprint matched at start/end:
+`1f137814e2cd1ce234833e885458da3229770edf0d420d4511bc0146d13c7e34`.
+No source changes were made during the run. The Minimal scripted fixture still
+omits Auto/todo policy, optional services, live goal grading, and sandbox-specific
+paths; targeted regressions establish those separate contracts. The local model
+endpoint at 127.0.0.1:8080 was freshly rechecked and still refused connection, so
+no live-model quality or latency result is claimed.
+
+Refreshed primary sources: the October 2026
+[Apple research summary](https://machinelearning.apple.com/research/harness-autonomous-ml-engineering)
+reports no advantage from elaborate harnesses under equal time/backbone conditions
+in its MLE setting; the October 5 v4 abstract of
+[Rethinking the Evaluation of Harness Evolution for Agents](https://arxiv.org/abs/2607.12227v4)
+emphasizes matched budgets and held-out evaluation. Only the summary/abstract were
+reviewed, not full methods or a replication. These do not establish Logician's
+quality. [Anthropic's April 8 architecture account](https://www.anthropic.com/research/managed-agents)
+separates durable session storage, loop policy, and execution adapters. The project
+inference is to preserve replaceable ownership boundaries while measuring policy
+benefits, not accumulate features and infer quality from their presence.
+
+Updated the evaluation guide with a claim/evidence matrix, frozen-model and
+matched-budget protocol, held-out acceptance requirements, and explicit CLI limits:
+wall time is enforced; token/cost limit declarations are rejected. Documentation
+source-path validation passes. The previous full CI result remains 2,079 tests,
+zero failures; this turn changes documentation and gathers benchmark evidence.
+
+## Canonicalize missing file destinations through existing directory aliases
+
+The realpath-keyed mutation queue previously fell back to the lexical absolute
+path whenever the target did not exist. A new file reached through a symlinked
+directory could therefore acquire a different queue from the same destination
+reached through its real directory. Queue-key resolution now walks upward to the
+nearest existing ancestor, canonicalizes it, and appends the missing suffix.
+Existing-file realpath behavior and unrelated-file concurrency remain intact.
+
+Three filesystem regressions cover an immediate missing file, multiple missing
+parent directories, and an existing file through a stable directory symlink.
+Each holds the real-path owner, registers its alias waiter, uses an unrelated
+registration sentinel to establish admission, and verifies the alias waits until
+the owner releases. Before the fix, both missing-path cases failed while the
+existing-file case passed; all five queue tests now pass. This addresses stable
+directory aliases, not hard-link identity, concurrent symlink retargeting, or
+cross-process mutation coordination. Full CI passed: 2,008 Bun tests plus 71 EoH tests (2,079 total), zero
+failures, including typecheck, lint, formatting, dead-code and documentation
+gates.
+
+## Prevent cancelled queued file mutations from starting later
+
+Native file mutations already share a realpath-keyed serialization queue, allowing
+unrelated files to overlap. The queue did not inspect cancellation, so a write
+whose registry caller had already been cancelled could later acquire the queue
+and mutate a file. Queue admission and callback start now check the caller's
+signal. Native write (ordinary, archive, and SQLite paths) and edit pass their
+execution signal into that owner.
+
+Cancelled admitted slots still wait behind their predecessor before releasing.
+This preserves the dependency chain and prevents later callers from bypassing an
+active writer. It stops cancelled queued work from starting; it does not promise
+to undo or interrupt a mutation already inside its callback, nor does it change
+cross-process filesystem coordination or alias-key behavior.
+
+Queue coverage holds an owner, cancels its waiter, confirms an unrelated path can
+finish, and verifies the surviving successor runs after the owner. A real registry
+write regression cancels while queued, receives the registry cancellation result,
+releases the owner, drains the same-file queue with a sentinel, and verifies the
+file was never created. Both focused tests pass. Full CI passed: 2,005 Bun tests plus 71 EoH tests (2,076 total), zero
+failures, including typecheck, lint, formatting, dead-code and documentation
+gates.
+
+## Resolve tool ordering from prepared call arguments
+
+The local oh-my-pi reference resolves shared/exclusive scheduling from prepared,
+hook-revised arguments and falls back to exclusive execution on resolver errors
+(repos/oh-my-pi/packages/agent/src/agent-loop.ts). Logician now supports a matching
+capability through its existing executionMode field: either the legacy static
+parallel/sequential value or an argument-dependent resolver. Throwing or invalid
+resolvers fall back to sequential barriers. Omitted mode preserves the existing
+parallel default; the batch-level sequential setting remains authoritative.
+
+The scheduler consults the final redirected tool and hook-revised arguments.
+Bounded shared stages, exclusive ordering barriers, and model-order results retain
+the existing scheduler owner. Native todo view calls opt into shared scheduling;
+all task mutations remain sequential. This enables mixed read/mutation tools to
+express their actual ordering needs without introducing another scheduling API.
+
+Three real batch regressions hold concurrent calls before a dynamic barrier,
+verify the barrier waits for them, hold the barrier and verify later calls wait,
+then check ordered results. They cover normal sequential classification, throwing
+resolvers, invalid resolver values, and hook-revised arguments. All ten focused
+scheduling tests pass. Full CI passed: 2,003 Bun tests plus 71 EoH tests (2,074 total), zero
+failures, including typecheck, lint, formatting, dead-code and documentation
+gates.
+
+## Include permission-request publication in its cancellation lifetime
+
+Permission approval already raced cancellation, but its preceding asynchronous
+request-event publication happened outside the scope. A listener that did not
+settle could therefore keep a cancelled tool batch waiting before the approval
+handler even began. Publication now shares the approval CancellationScope. A
+post-publication signal check prevents a late listener completion from opening
+an approval request after cancellation.
+
+A real tool-batch regression holds the permission-request event listener, cancels,
+and verifies the batch settles with a cancelled tool result, zero executions,
+and no policy denial. It then releases publication and verifies the approval
+handler is never called and no session grant is installed. All twelve focused
+permission-batch tests pass. This change covers permission-request publication;
+it does not claim to cancel arbitrary side effects inside event listeners or
+make every other asynchronous event publication cancellable. Full CI passed: 2,000 Bun tests plus 71 EoH tests (2,071 total), zero
+failures, including typecheck, lint, formatting, dead-code and documentation
+gates.
+
+## Require explicit valid permission decisions at execution boundaries
+
+The tool execution gate previously treated any approval-handler answer other than
+deny as approval. It now allows only allow/always, handles deny normally, and
+records malformed answers as fail_closed denials without executing or remembering
+approval. The interactive gateway independently rejects malformed replies before
+removing a pending resolver, allowing a later valid answer or cancellation to
+settle it. This protects both custom core handlers and runtime UI adapters.
+
+PermissionPolicy validates construction and mode updates before assignment.
+Invalid dynamic input leaves the current mode unchanged and cannot produce the
+runtime gateway's success notice. Explicit null is rejected; omitted mode retains
+the default. No new behavior for already-pending requests on valid mode changes
+is introduced by this validation work.
+
+A real tool-batch regression submits undefined, null, booleans, unknown strings,
+objects, and arrays from approval callbacks, verifies zero executions, a denial
+event/count, and no remembered approval. Gateway tests verify malformed replies
+retain the resolver/listener until a valid answer, then release it, and verify
+invalid mode construction/update with unchanged state and no notice. All sixteen
+focused tests pass. Full CI passed: 1,999 Bun tests plus 71 EoH tests (2,070 total), zero
+failures, including typecheck, lint, formatting, dead-code and documentation
+gates.
+
+## Keep interactive permission approvals literal
+
+Interactive always-allow decisions previously interpolated the tool's primary
+argument into a configured glob rule. A literal asterisk or question mark in an
+approved command could therefore authorize different commands later. Interactive
+approvals now store literal primary argument text and compare with string equality,
+preserving spaces, newlines, and metacharacters without regex boundary behavior.
+Configured allow/deny rules retain their explicit glob semantics.
+
+Batch approvals record each literal command member, using the existing policy
+that every member must be allowed. Configured deny rules continue to take
+precedence over session approvals. This is primary-argument permission matching,
+not equality of every tool argument or a guarantee about shell behavior. The
+legacy explicit restoreSessionAllow rule-import API retains its rule semantics;
+no production caller currently restores interactive approval strings through it.
+
+Regressions cover wildcard/regex text, whitespace, trailing newlines, exact batch
+members, changed batch commands, configured glob compatibility, and deny
+precedence. All ten focused permission tests pass. Full CI passed: 1,996 Bun tests plus 71 EoH tests (2,067 total), zero
+failures, including typecheck, lint, formatting, dead-code and documentation
+gates.
+
+## Give textual settings one owner and validate before mutation
+
+Extracted the /settings command from the general local-handler registry into
+commands/settings-command.ts with an explicit dependency subset. The module owns
+text parsing, validation, application, and persistence. Inference and permission
+choices read the shared settings schema instead of duplicating the inference list.
+
+Compaction and diagnostics now require on/off; missing or misspelled values no
+longer silently disable and persist a feature. Permission input must match a
+schema choice before reaching the runtime or disk. The parser retains the entire
+value, so trailing numeric/enum garbage is rejected instead of ignored. Inference
+values are normalized before application, fixing uppercase inputs that previously
+reported success while the helper ignored them. Auto execution policy accepts the
+same normalization. Model names retain their complete value.
+
+Regressions cover rejected boolean/permission/trailing inputs with no side effects
+or saves, every declared permission, valid on/off persistence, every declared
+inference mode in uppercase, and uppercase Auto. Existing numeric command/overlay
+coverage also passes. Full CI passed: 1,994 Bun tests plus 71 EoH tests (2,065 total), zero
+failures, including typecheck, lint, formatting, dead-code and documentation
+gates.
+
+## Parse numeric settings consistently without truncating input
+
+The slash-command and settings-overlay paths now share a numeric input parser.
+Token and iteration limits require complete positive decimal integers within the
+safe integer range. Inputs such as 12oops, 1.5, 1e3, or an unsafe integer are
+rejected instead of being truncated or rounded. Temperature accepts complete
+finite decimal input within 0–2, including decimal scientific notation, while
+empty input and hexadecimal coercion are rejected. Typed runtime settings keep
+their separate schema contract; this change governs user-entered text.
+
+Parser boundary coverage includes whitespace, leading zeros, safe integer limits,
+nonfinite values, bounds, and decimal syntax. A command/overlay integration test
+submits eleven malformed inputs through both paths and verifies no runtime update
+or configuration save, then verifies successful application and persistence of
+valid limits and temperature. Full CI passed: 1,992 Bun tests plus 71 EoH tests (2,063 total), zero
+failures, including typecheck, lint, formatting, dead-code and documentation
+gates.
+
+## Keep rejected live settings consistent in the TUI
+
+Inference and thinking helpers now update local state and the status display only
+after the runtime accepts the patch. The settings overlay catches application
+errors, displays the reason, and stays open for retry instead of allowing the
+exception to escape the event handler. Rejected runtime updates do not reach
+persistence or success notifications. Successful application restores the hardware
+cursor when dismissing the overlay, matching its explicit close path.
+
+Regressions inject a runtime rejection and check unchanged inference/thinking
+state, no display update, and no success notification. An overlay regression
+checks that rejection leaves the overlay open without saving, then retries the
+same selection successfully and verifies persistence and dismissal. All five
+focused tests pass. Full CI passed: 1,990 Bun tests plus 71 EoH tests (2,061 total), zero
+failures, including typecheck, lint, formatting, dead-code and documentation
+gates.
+These checks cover runtime rejection, not rollback after a successful runtime
+change followed by a separate persistence failure.
+
+## Validate live settings before capability propagation
+
+Live runtime settings now pass through a side-effect-free preflight in the
+application configuration group before the gateway invokes any host setter.
+Numeric ranges and enums reuse the settings schema; toggles require booleans,
+guard mode requires its declared enum, and reasoner selection is normalized and
+checked against the registry. Unknown fields are rejected. The same module owns
+the gateway's toggle list and type, retaining the old type export for callers.
+
+Previously, an invalid later field could follow already-applied thinking,
+temperature, or feature changes. Regression coverage now submits mixed patches
+with invalid numeric, enum, reasoner, boolean, null, and unknown fields and checks
+that configuration, session/backend updates, feature state, and events remain
+unchanged. A public AgentRuntime regression verifies rejection before propagation
+and successful application of a valid Auto execution-profile patch. This prevents
+partial changes caused by validation errors; it does not provide transactional
+rollback if a valid capability setter fails operationally.
+
+All eight focused settings tests pass. Full CI passed: 1,988 Bun tests plus 71 EoH
+tests (2,059 total), zero failures, including typecheck, lint, formatting,
+dead-code and documentation gates.
+
+## Wire task reminders to their actual prompt and tool lifetimes
+
+Task reminder/mutation budgets were labelled per-prompt but resetCycle was never
+called at prompt startup. Mid-run nudges were only checked in beforeAgentStart,
+so they could not reach an ongoing tool loop. Startup now resets policy budgets;
+successful mutating tool results check and dispatch progress reminders into
+steering during that same prompt. Each mid-run nudge requires 12 fresh mutations,
+with the existing two-nudge cap per prompt. Task touches still reset the mutation
+counter.
+
+Completion reminders retain duplicate suppression while waiting for progress.
+A material phase/task/status/blocker change clears that wait, allowing another
+reminder within the existing three-reminder prompt budget. Annotation-only
+changes do not reset it. A new prompt receives a fresh budget. Policy comparison
+uses only declared task policy fields, independent of metadata/property order.
+
+Owned hook adapters now check cancellation before host calls and again after
+awaiting them, so a late host callback cannot steer a new run, consume its policy
+budget, or apply stale task policy actions. Existing host decisions and legacy
+JSON result adaptation remain composed.
+
+A real AgentSession regression executes 12 mutating calls, verifies the reminder
+in the next provider input, completes the task, and stops in the same prompt.
+Interface regressions cover fresh-mutation spacing/caps, per-prompt reset,
+material versus annotation-only progress, completion limits, and late cancelled
+stop/tool callbacks. The error-budget regression seeds its mutation pressure
+inside the prompt rather than before the newly enforced cycle reset. All 15
+focused runtime-task and policy-hook tests pass. Full CI passed: 1,986 Bun
+tests plus 71 EoH tests (2,057 total), zero failures, including typecheck,
+lint, formatting, dead-code and documentation gates.
+
+## Put task state, policy synchronization, and progress lifetime under one owner
+
+Added RuntimeTasks in the application tasks group. It owns the TaskStore, live
+read-only ledger, policy tracker, progress-event projection, and store subscription.
+AgentRuntime now wires its host callbacks and delegates hook construction,
+conversation clearing, and shutdown detachment instead of maintaining a second
+store-to-tracker/event synchronization block. Task progress lifetime and policy synchronization are now localized behind
+the same interface.
+
+The extraction exposed shallow task-object copies in TodoTracker. Tracker reads
+and writes now copy task objects, so external input/snapshot mutation and a
+progress observer changing its event cannot alter policy state. Projection also
+normalizes blocked tasks into the event contract's pending-plus-blocker form
+without casting incompatible status values. Clearing conversation tasks resets
+policy reminder/mutation budgets as well as the store.
+
+Interface regressions mutate emitted progress objects and task snapshots, verify
+that pending-work policy still schedules its reminder, preserve duplicate-reminder
+suppression, clear and reinitialize a conversation to permit a fresh reminder,
+and exercise ledger/completion-event synchronization and idempotent observer
+close. All 55 focused task/policy tests pass. Explicit custom tool ownership and
+legacy JSON result adaptation remain supported through the existing hook module.
+Full CI passed: 1,981 Bun tests plus 71 EoH tests (2,052 total), zero
+failures, including typecheck, lint, formatting and dead-code gates.
+
+## Group application modules by concern instead of one mixed services directory
+
+Moved 28 application modules into concern groups while preserving class/function
+names and package export names. Relative module references were rewritten in 29
+files, including direct tests and callers. The former services directory is gone;
+the application root retains its facade and shared composition vocabulary.
+
+| Application folder | Ownership |
+| --- | --- |
+| commands | Dispatcher plus process, Python, sandbox, and queue commands |
+| configuration | Agent config construction, live cfg, and runtime settings |
+| conversation | Identity, queues, session construction, and kernel handoff |
+| goals | Goal controller and independent evaluator |
+| lifecycle | Startup, plugin lifecycle, runtime lifecycle/work, run coordinator, turn orchestrator, and session runner |
+| events | Runtime activity and status projection |
+| delegation | Product agent coordinator |
+| tasks | Todo policy hooks and tracker |
+| rules | Rule lifetime and TTSR coordination |
+
+The migration checked all moved module bodies against saved originals after
+masking relative module references and import ordering; all 28 matched. Workspace
+typechecking and full CI passed: 1,978 Bun tests plus 71 EoH tests (2,049 total),
+zero failures, including lint, formatting, dead-code/cycle and source-path gates.
+No new behavior-mirroring tests were added for this reversible organization work.
+Current architecture/package references follow the new folders; historical design
+entries retain the locations that existed when those changes were recorded.
+A current-source/current-doc search found no stale application/services references.
+
+## Reject synchronous history reset while owned work is active
+
+AgentSession.clearHistory lacked the idle assertion already used by setHistory,
+manual compaction, and other history operations. An in-flight turn could clear
+history and later publish its older run-local context back into the session.
+clearHistory now checks idle before lifecycle notifications or history mutation.
+AgentRuntime.reset also checks its centralized work owner before pausing the goal,
+clearing tasks, or entering lifecycle reset. This covers admitted turns, direct
+commands, delegated work, and goal work represented by RuntimeWork.
+
+The synchronous reset interface does not cancel/drain implicitly: callers first
+interrupt active work and await cancellation, then reset. A real core-session
+regression holds a provider response pending, attempts history clearing, verifies
+unchanged canonical history, and clears successfully after settlement. A runtime
+regression admits Python work, attempts reset, verifies its task list is retained,
+then resets successfully once idle. All 47 focused session/runtime-work tests
+passed. This change adds entry-time admission guards rather than a new history
+persistence or kernel-reset policy. Full CI passed: 1,978 Bun tests and 71
+EoH tests (2,049 total), zero failures, including typecheck, lint, formatting,
+dead-code and documentation gates.
+
+## Validate and normalize deadlines at the shared cancellation owner
+
+CancellationScope forwarded any positive timeout to native setTimeout. Infinity
+and values above the signed 32-bit timer limit could overflow into an immediate
+abort, while negative/NaN values silently disabled the deadline. The shared owner
+now rejects non-finite, negative, and greater-than-2,147,483,647 ms values before
+attaching parent listeners. Zero/undefined keep their no-deadline semantics.
+Positive fractional milliseconds round upward, and timeout diagnostics report
+the effective duration used by the timer.
+
+Tests inspect real parent listener counts after invalid construction and close,
+verify zero and maximum deadlines without spurious immediate abort, exercise
+fractional timeout delivery, and execute the tool registry with invalid extension
+deadlines. Invalid tools return structured errors without entering extension work.
+All 34 focused cancellation-scope and registry tests passed. This centralizes
+the last-line timer validation; feature-specific contracts may keep stricter
+bounds or positive/integer requirements. Full CI passed: 1,976 Bun tests plus
+71 EoH tests (2,047 total), zero failures, including typecheck, lint, formatting,
+dead-code and documentation gates.
+
+## Compose runtime and caller cancellation without widening either lifetime
+
+ToolRegistry chose context.signal over the registry's owner signal. A caller
+supplying an independent signal could therefore hide runtime shutdown or run
+cancellation, including when a reusable cache entry was available. Distinct
+signals now compose with AbortSignal.any; the existing single/identical-signal
+path avoids creating a composite. The composed signal governs pre-admission
+checks, execution scope, progress delivery, and final parent-abort checks.
+
+Regressions cancel active non-cooperative work from either source and verify
+that the other controller remains independent. Another covers pre-aborted owner
+cancellation with a live per-call signal and an available cached success. A
+parallel-call regression cancels one caller, confirms the owner and sibling are
+live, and completes the sibling normally. All 25 focused registry tests pass.
+This preserves owner cancellation as an upper bound without allowing one caller
+to cancel unrelated work. Full CI passed: 1,972 Bun tests plus 71 EoH tests
+(2,043 total), zero failures, including typecheck, lint, formatting, dead-code
+and documentation gates.
+
+## Make registry cancellation precede reuse and close progress delivery locally
+
+ToolRegistry.execute looked up cached results before creating its cancellation
+scope, so an already-aborted call could return cached success. It now checks the
+applicable parent signal before preparation and cache lookup. This leaves valid
+shared cache entries intact for other callers while returning a cancelled tool
+error to the interrupted caller.
+
+Direct registry progress callbacks also depended on outer harness adapters to
+reject late updates. The registry now owns a progress-delivery gate around its
+execution scope: updates are accepted only while execution is pending and its
+scoped signal is live. The gate closes on success, timeout, failure, or abort.
+Parent cancellation is rechecked before result processing/cache writes. Arbitrary
+tool side effects still require cooperative cancellation; this closes progress
+delivery rather than forcibly stopping JavaScript.
+
+Error formatting now accepts unknown thrown/abort values instead of treating all
+reasons as Error instances, preserving string cancellation reasons. Regressions
+check pre-aborted cache hits without consuming the entry, progress closure after
+success and cancellation, late-result cache isolation, and readable string
+reasons. All 21 focused registry tests passed. Full CI passed: 1,968 Bun tests
+plus 71 EoH tests (2,039 total), zero failures, including typecheck, lint,
+formatting, dead-code and documentation gates.
+
+## Bound retained tool-cache payload by bytes as well as entry count
+
+The cache's entry limit did not bound retained structured metadata. Added a
+16 MiB default encoded-payload budget alongside entry capacity. The optional
+third ToolResultCache constructor argument lets embedding hosts choose another
+positive safe-integer budget. Accounting uses node:v8 serialization of the key
+and copied cache entry, covering rich structured data such as Maps and binary
+buffers rather than relying on JSON's lossy view of them. Cache stats expose
+retained encoded bytes and the configured budget.
+
+Insertions evict least-recent entries until both limits fit. A result larger than
+the entire budget bypasses caching and removes a stale previous replacement.
+Uncopyable/unencodable metadata also bypasses reuse. Read recency does not change
+byte accounting; replacement, expiry, file invalidation, and clear release it.
+Tool execution and its returned result remain unaffected by cache eligibility.
+
+Tests cover byte-pressure LRU behavior below the entry limit, replacement/clear
+accounting, oversized binary and Map metadata, expiry and file invalidation,
+invalid budgets, and registry re-execution with intact oversized output. All 25
+focused cache/registry tests pass. This is a bound on retained encoded payload,
+not on RSS, object overhead, temporary insertion buffers/copies, or arbitrary
+allocations made by a tool before returning. Full CI passed: 1,965 Bun tests
+plus 71 EoH tests (2,036 total), zero failures, including typecheck, lint,
+formatting, dead-code and documentation gates.
+
+## Mark successful task output explicitly so Auto does not classify its vocabulary
+
+Todo errors were explicit, but successes still used plain strings. Auto therefore
+used its legacy failure-text fallback on successful task summaries/views, where
+labels such as "Investigate failed tests" and notes about failure cases are
+ordinary task data. The todo adapter now returns ToolResult for successes too,
+with isError=false and unchanged text content. Errors retain isError=true. This
+uses the existing tool result union; direct callers must read content from the
+result, as they already do for error objects and other structured tools.
+
+A real AgentSession regression performs two task views with failure vocabulary
+in the phase, task, and note. It checks both canonical success flags, normal
+instruct-coding continuation, and absence of thinking-coding recovery escalation.
+Task-store and runtime-isolation regressions consume the result contract rather
+than assuming that successful output always has the string branch. The 38
+existing task operation/Markdown content checks remain green; 52 focused task
+and policy tests passed. Full CI passed: 1,961 Bun tests and 71 EoH tests
+(2,032 total), zero failures, including typecheck, lint, formatting, dead-code
+and documentation gates.
+
+## Make advertised task details and notes functional
+
+The todo schema and description advertised details and note, while operations
+ignored both. Task operations now apply annotations to the resolved task for
+start, done, block, unblock, or the new update operation. Update changes context
+without changing status. Empty details clears context; notes append in order and
+appear in task views. Task selection retains explicit phase handling and
+ambiguity rejection.
+
+Metadata must be text of at most 4,000 characters; notes must be nonempty after
+normalization and a task supports at most 100 notes. The schema describes these
+limits. Control sequences/newlines are normalized consistently with task labels.
+Unsupported operation/metadata combinations return structured errors instead of
+silently ignoring fields. Validation errors prevent the entire task transaction
+from committing, including a requested status change when annotation validation
+fails. Views remain read-only.
+
+Tool-level regressions cover cross-phase annotation isolation, context replacement
+and clearing, note ordering and visibility, unchanged status on update, and atomic
+rejection of invalid types, oversized/empty metadata, unsupported combinations,
+and note-cap overflow. All 45 focused task tests pass. Task state remains
+runtime-owned and ephemeral; checklist Markdown conversion is not a durable
+metadata archive. Full CI passed: 1,960 Bun tests plus 71 EoH tests (2,031
+total), zero failures, including typecheck, lint, formatting, dead-code and
+documentation gates.
+
+## Keep fresh and restored evaluator findings in the same data-only prompt format
+
+Restored checkpoints were labelled as data, but fresh NO reasons were interpolated
+into the next work instruction as ordinary text. Moved goal prompt construction
+to goal-prompts.ts and use one builder for initial work, resume, and continuation.
+The original objective is serialized separately and explicitly retains its full
+scope. Findings are JSON-quoted historical checkpoint data, bounded to 4,000
+characters, with the evaluated turn. The surrounding instruction states that a
+finding cannot replace the objective, change scope, grant permission, or override
+governing instructions. Continuations use the checkpoint already recorded by the
+tracker rather than the unbounded raw evaluator response.
+
+The evaluator system prompt has the same source owner. Existing imports from
+goal-tracker.ts remain supported by re-export; its legacy static evaluator prompt
+builder remains compatible. GoalController owns execution/state transitions
+instead of duplicating policy text across work paths.
+
+A controller regression supplies an oversized instruction-shaped NO reason with
+newlines and a closing checkpoint marker, then verifies that the next work turn
+retains the exact original objective and a JSON-parsable, bounded finding. The
+existing disk restore regression still checks historical revalidation. All 19
+focused controller tests pass. Full CI passed: 1,958 Bun tests plus 71 EoH
+tests (2,029 total), zero failures, including typecheck, lint, formatting and
+dead-code gates. These checks establish prompt construction and
+state invariants; they do not prove general model resistance to prompt injection.
+
+## Bound independent goal grading and preserve explicit tool outcomes in evidence
+
+GoalController awaited its evaluator directly, so a custom or wedged evaluator
+ignoring its signal could keep pause and shutdown waiting indefinitely despite
+the backend's request-timeout hint. Each independent check now runs in an owned
+CancellationScope with the goal signal and a 15-second default wall-clock bound.
+The controller dependency may supply another positive integer timer-safe bound.
+Cancellation releases the wait; deadline expiry pauses the goal through the
+existing failure path, without consuming another work turn. Late evaluator
+results cannot record achievement or resume the loop. Evaluator callbacks still
+need to cooperate to release their own I/O/resources.
+
+Canonical grading evidence previously selected status metadata only from details,
+omitting the top-level tool isError field introduced in the result-fidelity work.
+Evidence now retains explicit true/false status, appended after content so it
+survives the common oversized-output tail truncation case. This also makes the
+existing evidence-stability check sensitive to outcome changes without text
+changes. The character budget remains authoritative; tiny budgets cannot retain
+all fields.
+
+Regressions exercise neutral-worded failure and explicit success evidence,
+oversized-output truncation, pause during an uncooperative evaluator, deadline
+expiry with a late YES, and the consumed work-turn count. All 18 focused goal
+controller regressions passed. Full CI passed: 1,957 Bun tests and 71 EoH
+tests (2,028 total), zero failures, including typecheck, lint, formatting,
+dead-code and documentation gates.
+
+## Bound sandbox deadlines consistently across direct and registered execution
+
+Sandbox execution accepted arbitrary finite seconds, so large values could
+overflow JavaScript timers; the outer registry deadline also added 30 seconds
+without reserving space for that grace period. It additionally coerced strings,
+booleans, and null. A shared timeout validator now accepts numeric values from
+0.001 through 2,147,453.647 seconds, defaults to 60 seconds, and rejects invalid
+values before filesystem checks or execution. The schema declares the same
+bounds. The registry deadline rounds upward to milliseconds and adds its grace
+within the signed 32-bit timer limit; omitted timeout now explicitly resolves
+to 90 seconds including grace. Timeout messages use the validated duration.
+
+A direct-tool regression checks invalid types, non-finite values, sub-millisecond
+values, and oversized timers, plus minimum, default, and maximum registry deadlines.
+The existing real host-cancellation and isolated-timeout regressions pass;
+19 focused sandbox tests passed with zero failures. Full CI passed: 1,954 Bun
+tests plus 71 EoH tests (2,025 total), zero failures, including typecheck, lint,
+formatting, dead-code and documentation gates. This does not expand the
+sandbox policy to ordinary host tools or change profile ownership.
+
+## Revalidate the current source with a fingerprinted 500-turn recovery soak
+
+Ran `bun run bench:harness-soak 500 250 50` after the hook, session-compaction,
+task ownership, result fidelity, cache, and runtime-worker changes. The scripted
+HTTP fixture passed 500 verified steps and 1,000 requests in 255.650 seconds.
+All nine orderly runtime recreations restored exact disk history and were
+confirmed by the next provider input. Four scheduled manual compactions saved
+7,186, 3,203, 4,301, and 2,192 tokens; five saved none. The observed compaction
+notification count was 181, including automatic events, rather than a count of
+only the nine maintenance calls.
+
+File-descriptor samples were 17 throughout and 14 after shutdown. Sampled heap
+went from 8.20 to 16.86 MiB, peaking at 24.45 MiB. Event-loop lag p95 was
+0.665 ms, maximum 29.380 ms. Maximum request size was 73,355 characters. These
+are observations from this bounded run, not proof of leak freedom or an improvement
+relative to earlier timings.
+
+Report: `/tmp/logician-harness-soak-ycDCHb/soak-report.json`.
+The sidecar source manifest contains 856 files. Start/end scoped SHA-256 matched:
+`9a3de7fee3a4ea03d618dc91d82f6db85da265c6d545a04cb88bfa95412b2d4b`.
+Runtime was Bun 1.4.4 on Linux x64; Git reported dirty source. No audited source
+was edited during the run. The fixture disables Auto inference, todo policy, and
+optional capabilities; their separate regressions remain the corresponding
+evidence. This is orderly history restoration, not goal/crash recovery or live
+model-quality evidence. The configured local endpoint still refused connections.
+Local reference revisions were rechecked: pi `ea1cfcc4c`, oh-my-pi `21f1188cf8`.
+
+## Refresh evaluation research against late-2026 primary sources
+
+Reviewed [OpenAI's 2026-11-03 eval/production behavior-gap study](https://alignment.openai.com/eval-production-behavior-gap).
+In the safety decisions studied, evaluation success differed from matched
+production cases; objective framing changed behavior, and matching itself had
+limitations. This concerns safety evaluations in that study, not a measured
+capability gap for Logician. Our engineering inference is to preserve task,
+framing, harness, and budget provenance and avoid translating scripted fixture
+scores into production-quality claims.
+
+Also reviewed the abstract of the 2026-10-04 preprint
+[Complex Agents, Shallow Tests](https://arxiv.org/abs/2610.04921), which reports
+limited coverage of model-dependent harness paths and motivates contract-faithful
+testing. This was an abstract-level review; its reported gains have not been
+reproduced here. Our corresponding engineering direction is to retain real-loop
+contract regressions and failure controls alongside broader soak observations,
+without treating test count alone as proof of adequacy.
+
+## Own runtime worker membership and cancellation in one module
+
+AgentRuntime maintained separate worker lists for busy reporting, conversation
+switch admission, cancellation, and shutdown admission. Cancellation also lost
+all but the first failure, and a synchronous admission-close exception prevented
+runtime cleanup entirely. RuntimeWork now owns the registered workers, aggregate
+busy state, concurrent cancellation, and terminal admission closure. The facade
+wires each worker once and delegates those operations. Goal evaluation/draining
+now participates in the same conversation-switch busy check.
+
+Cancellation invokes every adapter even if an earlier one throws synchronously,
+drains all work, preserves the core session abort result, and retains every
+failure. Stop publishes one shared promise before invoking admission closers,
+attempts all closers synchronously, then runs the existing RuntimeLifecycle
+cleanup even if admission failed. Reentrant or concurrent stop calls cannot
+replace or repeat cleanup. RuntimeLifecycle continues to own resource release
+order; capability workers keep their own execution/admission implementations.
+
+Interface regressions cover cancellation start/drain ordering, session result
+identity, synchronous/asynchronous error aggregation, reentrant stop, and cleanup
+after admission failure. A public AgentRuntime regression verifies shared stop
+identity, synchronous rejection of new turns, and idle state after cleanup.
+Existing lifecycle-order and real Python/session-handoff regressions also pass.
+Full CI passed: 1,953 Bun tests plus 71 EoH tests (2,024 total), zero
+failures, including typecheck, lint, formatting and dead-code gates.
+
+## Make tool cache reuse faithful and implement its LRU contract
+
+ToolResultCache was documented as LRU but reads left insertion order untouched;
+replacing a key at capacity also evicted an unrelated entry. Reads now refresh
+recency, and replacement removes the existing key before considering eviction.
+The registry caches reusable structured results through putResult, retaining
+explicit outcome status, details, and termination decisions while omitting old
+per-call identity. Legacy text-oriented put remains compatible.
+
+Metadata is copied at insertion and lookup so caller or observer mutation cannot
+poison later hits. Results with uncloneable metadata skip caching without
+failing tool execution. Size must be a positive safe integer and TTL finite and
+non-negative; zero TTL expires immediately, including within the same millisecond.
+These are entry-count bounds, not a claim of a global memory-byte limit.
+
+Canonical argument sorting used an ordinary object, so assigning a JSON key
+named __proto__ dropped that key and could reuse the wrong result. The sorted
+object now has no prototype. A regression distinguishes prototype-named fields
+and values while preserving object-key-order equivalence.
+
+Registry regressions exercise repeated reads under capacity pressure and cached
+structured outcomes with nested metadata mutations. Direct-cache regressions
+cover replacement without extra eviction, canonical keys, invalid capacities and
+TTLs, immediate expiry, and uncloneable metadata. Cacheability remains opt-in;
+side-effecting or time-varying tools must not request it. Full CI passed:
+1,949 Bun tests plus 71 EoH tests (2,020 total), zero failures, including
+typecheck, lint, formatting, dead-code and documentation gates.
+
+## Give explicit tool outcomes precedence over Auto's legacy text heuristic
+
+The previous error-fidelity change preserved explicit failures, but explicit
+success was still collapsed into an absent status, so successful reports
+containing words such as "Error handling" or "failed checks" could trigger
+Auto inference recovery. Tool execution now preserves omitted versus explicit
+false status separately from the boolean delivered in lifecycle events. A post
+hook's explicit status override remains authoritative. Canonical messages carry
+true or false when supplied; ordinary string results retain no status field.
+Auto inference uses the explicit value when present and its legacy text pattern
+only when status is omitted.
+
+Successful cache entries retain the original optional explicit status. Cache
+hits therefore classify the same way as uncached results without converting all
+legacy strings into explicit success. Error results remain excluded from cache.
+Two real-loop regressions produce success content containing failure vocabulary:
+one verifies a cached tool result executes once across two calls and preserves
+false metadata on both messages; the other verifies a post-hook override from
+failure to success. Neither triggers repeated-failure recovery, and neither
+leaks the internal field to provider messages. Existing explicit-failure and
+legacy-text recovery regressions still pass. Full CI passed: 1,943 Bun tests
+plus 71 EoH tests (2,014 total), zero failures, including typecheck, lint,
+formatting, dead-code and documentation gates.
+
+## Preserve task-operation failures through harness and Auto recovery signals
+
+Rejected todo commands returned ordinary text, so execution events and policy
+hooks treated them as successful tool calls. Validation, missing/ambiguous task,
+and operation errors now return structured ToolResult values with isError=true;
+successful todo output remains text-compatible. Argument parsing is shared
+between preparation and direct execution, and non-object JSON becomes a missing
+operation error rather than an accidental null/array dereference.
+
+A second audit found createToolResultMessage ignored its error argument and
+Auto counted failures only with a text regex. Canonical tool messages now retain
+explicit failure metadata, and Auto counts that flag as well as its existing
+legacy text fallback. Provider serialization continues to omit the internal
+field. This does not change soft tool-call compliance into a task-success judge;
+completion and task state retain their own policy contracts.
+
+Tests cover structured errors with unchanged task state, malformed/non-object
+arguments, and a real AgentSession whose rejected todo produces an error event
+without clearing its mutation-reminder budget. The adaptive inference regression
+now covers both legacy error text and structured failure with neutral wording,
+checks the recovery preset after two failures, verifies canonical error metadata,
+and checks that provider-bound messages omit it. Existing todo output and
+successful-operation regressions continue to pass. Full CI passed with
+1,941 Bun tests and 71 EoH tests (2,012 total), zero failures, plus typecheck,
+lint, formatting, dead-code and documentation gates.
+
+## Separate phased task operations and rendering from the tool adapter
+
+The task tool mixed its schema, argument adaptation, command validation,
+phase/task lookup, console rendering, Markdown round-trip, and ledger adapter in
+623 lines. Moved operation validation/lookup into operations.ts (305 lines) and
+rendering/Markdown into format.ts (153 lines); todo.ts is now a 179-line adapter
+binding its schema, operation result, and TaskStore transaction. Existing public
+imports for TodoOp, matching, Markdown conversion, standalone tool/state, and the
+ledger remain available from todo.ts. TaskStore still owns mutations and observer
+snapshots. Its stale source comment claiming branch persistence now states the
+actual ephemeral ownership contract.
+
+The operation audit found that lookup ignored an explicitly supplied phase:
+identical labels in different phases could change the first matching task.
+Lookup now honors the supplied phase and rejects ambiguous unscoped labels
+without committing or notifying observers. The existing action fallback is
+normalized before execution instead of being accepted by the adapter and then
+ignored by the command handler. A tool-level regression checks repeated labels,
+missing phases, atomic error rejection, scoped start/done/block/unblock, completion
+transition identity, and the action alias. All 38 original operation/Markdown
+regressions continue to pass through their unchanged imports. Full CI passed:
+1,938 Bun tests plus 71 EoH tests (2,009 total), zero failures, including
+typecheck, lint, formatting and dead-code gates. Documentation checks verify
+54 literal source references across 27 pages against 825 source files.
+
+## Own phased task state per runtime instead of per process
+
+The phased todo implementation stored phases, completion transitions, and
+listeners in module globals. Every default runtime shared those tools and task
+notifications; ConversationSession also selected a global ledger only if tasks
+already existed at session construction. Introduced TaskStore to own atomic
+mutations, observer snapshots, and completion transitions. Tool and read-only
+ledger factories bind to the same store, and the runtime injects its store
+through default-tool construction and session wiring. Ledgers remain live when
+a task list is initialized after session creation. ConversationSession preserves
+an explicitly supplied config ledger when no dependency ledger is injected.
+
+AgentRuntime subscribes to its store, uses its completion transitions instead of
+recomputing them, and keeps its todo-policy tracker synchronized. Distinct
+conversation switches and resets clear only the owning runtime's ephemeral task
+list; same-session selection preserves it. Shutdown detaches its subscription.
+Standalone legacy todo_tool/state exports retain a compatibility store; default
+runtime construction does not use it. Explicitly supplied custom tool objects
+retain the state ownership chosen by their caller. This is not durable task
+restoration across conversation switches or process restarts.
+
+Task snapshots now clone notes arrays, committed drafts are copied, transition
+reads return copies, and each observer receives independent state and transition
+copies. Tests cover independent runtime tools/events, same/different conversation
+selection, reset isolation, stopped observers, standalone compatibility isolation,
+live store-bound ledgers, and mutation through snapshots, retained drafts, and
+observers. The 38 existing todo operation/Markdown regressions also pass.
+Full CI passed: 1,937 Bun tests plus 71 EoH tests (2,008 total), zero
+failures, including typecheck, lint, formatting, dead-code and documentation
+gates.
+
+## Carry cancellation through session-owned run compaction
+
+Host ContextCompactor callbacks now accept an optional third AbortSignal, and
+compactLoopContext releases cancelled host calls while discarding late results.
+AgentSession forwards that signal through both recovery and proactive-compaction
+wiring. SessionCompactor.compactDuringRun checks it between native pre-hooks,
+extension events, engine execution, and post notifications. Pending waits release
+on abort; late results do not advance to another stage. Summarizer callbacks
+check cancellation before and after their work so a late summary cannot trigger
+another summarization pass. Cancellation during post notification also returns
+unchanged context to the caller rather than publishing a replacement afterward.
+
+Pre/PostCompact compatibility lifecycle context now carries the scoped signal
+through the runtime adapter into runHookEvent, enabling the existing subprocess
+cancellation mechanism. A native pre-hook completing late cannot start the
+compatibility PreCompact hook. Manual compaction's independent lifecycle remains
+unchanged; these boundaries cover run-triggered compaction.
+
+Regressions hold native pre-compaction, summarization, and post-compaction
+callbacks pending, abort, and verify unchanged results with no history commits
+or persistence. A real AgentSession regression triggers context-full recovery,
+cancels inside its session-owned pre-hook, verifies idle state and exactly one
+provider call, then releases the late summary and checks no retry or summary
+history appears. Full CI passed: 1,935 Bun tests and 71 EoH tests (2,006 total), zero failures,
+with typecheck, lint, formatting, dead-code and documentation gates.
+Already-started callback side effects require cooperation;
+this does not forcibly stop arbitrary JavaScript or retract prior events.
+
+## Release host configuration refresh when a run is interrupted
+
+The host refreshNextTurnConfig callback was awaited outside the native hook
+boundaries. It now accepts an optional AbortSignal and runs through the shared
+cancellation scope. Pre-aborted refreshes are skipped; cancellation discards a
+late configuration result and stops preparation before applying settings,
+rebuilding tools, or invoking prepareNextTurn. Existing callbacks that take no
+arguments remain compatible.
+
+Two real-loop regressions hold refresh pending until after cancellation and
+terminal delivery, then either return replacement settings/backend or reject.
+They verify one cancelled terminal event, unchanged canonical system history,
+no preparation callback, one original provider call, and zero calls to the late
+replacement backend. Existing successful partial-refresh and mid-preparation
+steering regressions remain green.
+
+Full CI passed: 1,931 Bun tests plus 71 EoH tests (2,002 total), zero
+failures, with typecheck, lint, formatting, dead-code and documentation gates.
+
+The configured local model endpoint was rechecked and still refuses connections
+at 127.0.0.1:8080, so live model quality/latency evidence remains unavailable.
+Session compaction needs signal ownership across extension callbacks and final
+notifications; abandoning only its outer promise would permit late lifecycle
+side effects and is not claimed as fixed here.
+
+## Cancel provider and native compaction hooks before advancing work
+
+Applied the shared cancellation boundary to beforeProviderRequest,
+beforeProviderPayload, afterProviderResponse, and the native beforeCompact
+path. Payload hooks now receive the request's scoped signal; their transform
+throws on cancellation rather than returning the base payload to transport.
+Provider retry admission checks cancellation before every attempt, including
+abort triggered by agent_retry_start delivery. Post-response processing checks
+abort before publishing an assistant message or exposing tool calls. Both
+context-full recovery and emergency budget compaction preserve a cancelled
+terminal outcome instead of reporting a failed compaction or retrying.
+
+The hook suite exercises eleven pending callback positions. A separate local
+HTTP regression runs the real OpenAIBackend and proves no request reaches the
+server when cancellation happens inside a payload hook, even after its late
+payload is released. Existing transport-field preservation and context-retry
+regressions pass. Updated the earlier retry_start regression, whose old assertion
+required a second request after cancellation; it now requires exactly one
+attempt and a cancelled terminal event. Compaction signal assertions reflect
+the scoped child signal while retaining the same cancellation state.
+
+Full CI passed: 1,929 Bun tests and 71 EoH tests (2,000 total), zero failures,
+plus typecheck, lint, formatting, dead-code and documentation gates.
+
+Host-owned compactContext and configuration-refresh callbacks are separate
+contracts and remain follow-up audit targets. Callback-owned side effects still
+need cooperative cancellation.
+
+## Release preparation and continuation hooks on run cancellation
+
+Applied the shared cancellation boundary to prepareNextTurn,
+getSteeringMessages, getFollowUpMessages, and shouldStopAfterTurn. Preparation
+checks abort before the next phase; continuation checks abort before reporting
+completion, and the outer loop checks again after draining follow-ups. This
+preserves cancellation even when a stop hook eventually returns true or a
+follow-up hook eventually returns another message.
+
+The real-loop cancellation suite now exercises seven hook positions, holding
+callbacks pending until after the run has returned, checking a single cancelled
+terminal event, no extra provider requests, and no late message injection.
+Full CI passed: 1,924 Bun tests plus 71 EoH tests, with zero failures;
+typecheck, lint, formatting, dead-code and documentation gates also passed.
+Provider hooks, native compaction, and arbitrary host configuration-refresh
+callbacks still need separate review. Callback-owned side effects remain
+cooperative.
+
+## Cancel startup and request-context hooks without waiting for callback completion
+
+Moved the existing tool-hook cancellation boundary into execution/hooks.ts so
+startup, tool-choice, and request-context hooks share its ownership and cleanup
+semantics. Pending callbacks can no longer keep those stages open after abort;
+late returned decisions are discarded. Tool-choice and context rendering check
+the run abort outcome before continuing to provider execution, including backends
+that would ignore an already-aborted signal.
+
+Three real-loop regressions hold each hook pending, cancel the run, assert one
+cancelled terminal event and zero provider requests, then release the hook and
+check that its late result cannot inject messages or launch a request. The
+existing ten run-snapshot regressions also pass. Full CI passed with 1,920 Bun
+tests and 71 EoH tests (1,991 total), including typecheck, lint, formatting,
+dead-code checks, and documentation source checks. Arbitrary callback side effects
+still require cooperation. Provider, preparation, steering, compaction, and stop
+hooks remain separate follow-up audit targets; this change does not cover them.
+
+## Record scoped source and environment provenance in soak reports
+
+Soak reports recorded behavior and timing but did not identify the dirty source
+state that produced them. Added per-file SHA-256 manifests and an aggregate
+source fingerprint, covering selected text source formats under package src
+trees plus package/root manifests. Untracked sources are included; symlinks are
+skipped and empty source audits fail. Reports record Bun/platform/ABI metadata,
+Git commit/dirty state, actual fixture options, and start/end source hashes. Git
+queries disable optional locks/fsmonitor and have a bounded wait. Fingerprinting
+runs outside the timed event-loop sampling interval.
+
+A differing end fingerprint makes the report fail even if all behavioral steps
+complete. A positive 12-turn run with two disk restores passed and recorded 849
+source/manifest files with matching hashes. Artifact:
+`/tmp/logician-harness-soak-aul69y/soak-report.json`. A controlled temporary source
+created after another run started was detected: all 40 steps completed, but the
+report failed with the source-mismatch reason and exit code 1. The temporary
+source was removed afterward. Negative-control artifact:
+`/tmp/logician-harness-soak-0qqRXQ/soak-report.json`.
+
+Focused tests cover stable hashes, content changes, new/untracked source names,
+excluded non-input files, symlink exclusion, and empty-audit rejection. This
+fingerprint is scoped: native artifacts, external dependency contents, and
+non-src assets are not content-pinned. Matching start/end hashes do not prove
+that no transient edit was reverted during execution. Prior reports did not
+contain these provenance fields; they are not retroactively source-pinned.
+
+Validation: final `bun run ci` passed (1,917 Bun tests plus 71 EoH tests,
+zero failures), including type/lint/format/dependency/documented-source gates.
+The documentation gate was rerun after updating report interpretation;
+`git diff --check` passed. The broader modernization goal remains active.
+
+## Scope ephemeral kernels to conversation identity
+
+The runtime blocked conversation changes while Python was active, but idle
+Python/JS state remained in one shared manager across conversation identities.
+Added a runtime-owned stable kernel interface: changing identity closes old
+manager admission, stops its processes, and gates replacement evaluations on
+cleanup. Tool references keep the same interface and resolve the current
+manager; they cannot silently retain a previous conversation’s interpreter.
+An evaluation waiting across a later handoff is rejected rather than executed
+in the wrong conversation. Shutdown drains the current manager and outstanding
+handoffs. Handoff waiting honors cancellation and the evaluation deadline.
+
+Re-selecting the same identity preserves interpreter state. A different identity
+discards ephemeral variables, including when returning to an earlier identity;
+workspace files are unaffected. Blank identities do not clear goals or kernel
+state. This is conversation state ownership, not filesystem/security isolation.
+
+Real-process regressions exercise held eval tools across both Python/JS changes,
+old worker exit before fresh work, same-identity preservation, clean return to a
+prior identity, stale queued work, post-stop admission, and public runtime Python
+execution across same/blank/different session identities. Existing active-Python
+switch rejection and cancellation checks also pass.
+
+Validation: full `bun run ci` passed (1,915 Bun tests plus 71 EoH tests,
+zero failures), including type/lint/format/dependency/documented-source gates.
+The documentation gate was rerun after updating behavior/ownership documentation;
+`git diff --check` passed. The broader modernization goal remains active.
+
+## Share bounded evaluation admission across callers
+
+Workpool queues were invocation-local, while unrelated eval callers could
+exhaust the shared kernel’s pending-request cap. Added a manager-owned FIFO gate
+per language, with configured admitted capacity and bounded waiting (defaults
+four admitted, 32 queued). Saturation fails explicitly instead of building an
+unbounded promise backlog. The shared cancellation scope covers queue wait,
+startup, and execution. Queued cancellation/deadline expiry never enters kernel
+work or resets active state; admitted cancellation uses the existing kernel
+termination/drain path. Parent deadline messages retain their actual duration.
+
+Manager shutdown closes both gates immediately, cancels queued/active work,
+waits for gate jobs, and attempts both language stops even if one fails. Further
+manager evaluation is rejected after shutdown. Kernel restart after a language
+deadline remains supported while the manager is open. Raw language objects
+retain their low-level capacity checks; runtime tools and user commands use the
+shared manager interface. This closes the independent-caller admission gap
+identified in the completion audit.
+
+Real-process regressions cover eight independent calls at capacity one with
+ordered state, a saturated bounded queue, queued abort/deadline without active
+state loss, abort-listener cleanup, active/queued shutdown, closed admission,
+and upstream timeout provenance. Existing workpool, direct Python, kernel
+termination, protocol, and output-budget coverage also passed.
+
+Validation: final `bun run ci` passed (1,912 Bun tests plus 71 EoH tests,
+zero failures), including type/lint/format/dependency/documented-source gates.
+The documentation gate was rerun after updating behavior/ownership documentation;
+`git diff --check` passed. The broader modernization goal remains active.
+
+## Keep compaction display consistent with measured token changes
+
+The TUI treated every compaction record as a reduction, filled missing counts
+with zero, and set the compacted indicator even for unchanged/growing context.
+It now requires finite non-negative before/after counts before displaying a
+completion. Real reductions retain the compacted message/indicator. Completed
+non-reducing attempts explicitly report no token savings and retain the normal
+turn phase instead of claiming successful compression. Incomplete records do
+not clear the context count or create a fabricated 0-to-0 completion.
+
+Validation: full `bun run ci` passed (1,908 Bun tests plus 71 EoH tests,
+zero failures), including type/lint/format/dependency/documented-source gates.
+The documentation gate was rerun after updating display semantics;
+`git diff --check` passed. The broader modernization goal remains active.
+
+## Deliver completed session compaction to application clients
+
+The event audit confirmed that session-level compaction only notified core
+observers. Its pre-turn automatic completion bypassed the application callback,
+while manual compaction synthesized a separate record in the runtime adapter.
+This left application UI/benchmark consumers unaware of automatic transactions.
+
+The core compactor now forwards completed records with token counts to the
+configured application callback as well as core observers. Start-only records
+remain observer-visible without claiming completion in application clients.
+Removed the redundant manual record from the runtime adapter, preserving one
+application completion per compactor transaction. In-loop compaction keeps its
+existing loop event path.
+
+The real-session regression now checks application completions alongside core
+start/end observations for automatic compaction, no events when disabled, and
+one manual application completion without a duplicate adapter record. Earlier
+soak `compactions` fields describe the application events observed at the time;
+they were not a comprehensive count of automatic pre-turn compactions. The
+independent history equality, token-savings, provider-evidence, journal, and
+process/descriptor checks from those runs remain valid.
+
+Validation: full `bun run ci` passed (1,908 Bun tests plus 71 EoH tests,
+zero failures), including type/lint/format/dependency/documented-source gates.
+The documentation gate was rerun after updating lifecycle documentation;
+`git diff --check` passed. The broader modernization goal remains active.
+
+## Apply live compaction settings to current and rebuilt sessions
+
+The settings audit found that toggling proactive compaction updated the runtime
+config and session-level compactor, but did not configure the active core
+session’s proactive-compaction policy. Rebuilding that session also reapplied
+the unchanged startup compaction settings, silently losing the live selection.
+
+The toggle now configures the active core session and updates the runtime-owned
+compaction snapshot reused by replacement sessions. The runtime copies startup
+compaction options instead of mutating caller-owned options, and retains an
+owned snapshot even when no explicit startup settings were supplied. Initial
+startup options keep their existing precedence until a live toggle is applied.
+
+A real-session regression enables compaction, rebuilds the session, and observes
+actual automatic compaction under context pressure; disabling and rebuilding
+then yields no compaction under the same pressure. It observes the core session
+directly rather than relying on application-level event forwarding. A focused
+settings check also verifies core policy propagation and snapshot updates.
+
+Validation: full `bun run ci` passed (1,908 Bun tests plus 71 EoH tests,
+zero failures), including type/lint/format/dependency/documented-source gates.
+The documentation gate was rerun after updating behavior documentation;
+`git diff --check` passed. The broader modernization goal remains active.
+
+## Separate embedded language runtimes from process lifecycle
+
+The eval manager still contained both child-language protocol loops and host
+process/queue/lifecycle management. Moved embedded Python and JavaScript scripts
+into `features/eval/kernel-scripts.ts`; the manager now imports their canonical
+constants. Language execution, managed capture, and helpers can be reviewed
+without traversing process startup/termination code. Host lifecycle changes no
+longer require navigating embedded source strings. The public manager interface
+and imports remain stable.
+
+The embedded script source was compared byte-for-byte before/after extraction
+(excluding surrounding module export syntax/whitespace); execution behavior is
+unchanged. The manager shrank from 668 to 494 lines; the script module is 175
+lines. This follows existing script/protocol/lifecycle ownership rather than
+introducing arbitrary file-size limits. Existing real-process tests exercise
+the imported scripts, including startup, retained state, interruption, deadlines,
+managed output and raw protocol/diagnostic bounds.
+
+Validation: full `bun run ci` passed (1,906 Bun tests plus 71 EoH tests,
+zero failures), including type/lint/format/dependency/documented-source gates.
+The documentation gate was rerun after updating ownership documentation;
+`git diff --check` passed. The broader modernization goal remains active.
+
+## Research refresh and duration qualification
+
+Re-read primary harness/evaluation sources and checked the local reference
+revisions again (pi `ea1cfcc4c`, oh-my-pi `21f1188cf8`).
+
+[Anthropic’s March 24, 2026 harness report](https://www.anthropic.com/research/harness-design-long-running-apps)
+describes explicit grading criteria, evaluator calibration, structured handoff
+artifacts, and orchestration costs around context resets. Our application of
+that evidence is to retain independent goal evaluation/checkpoint provenance
+and seek calibration evidence; the report does not validate our evaluator or
+justify copying its agent count.
+
+[OpenAI’s May 29, 2026 evaluation playbook](https://openai.com/index/trustworthy-third-party-evaluations-foundations/)
+connects evaluation claims to the harness/configuration and emphasizes fixed
+tasks, scoring, and budgets for controlled comparisons. Our implication is to
+keep scripted reliability evidence distinct from live capability scores and
+record the conditions and limitations of each run.
+
+The completion table below now reflects the actual accumulated implementation
+and tests. `bun run bench:harness-soak 500 250 50` completed in 255.758 seconds
+(4 minutes 16 seconds), verifying 500 turns, 1,000 HTTP requests, and nine exact
+disk-history restores confirmed by subsequent provider requests. Four compaction
+attempts saved tokens (7,187, 3,204, 4,302, and 2,193); the other attempts were
+recorded as no-ops. Restore durations ranged from 3.46 to 5.66 ms. Descriptor
+samples stayed at 17 and ended at 14 after shutdown. Heap samples began at
+5.81 MiB, peaked at 21.99 MiB, and ended at 17.51 MiB. Event-loop lag p95/max
+was 0.60/25.13 ms. The largest request contained 73,355 characters. Report:
+`/tmp/logician-harness-soak-B1f4S1/soak-report.json`.
+
+This extends elapsed-duration evidence beyond the earlier 25-second recovery
+fixture. It does not establish indefinite memory stability, controlled model
+comparative performance, or live evaluator calibration. The configured endpoint
+still could not connect. Production source was unchanged in this pass; the
+previous full CI result remains 1,977 passing checks. Documentation source
+references and `git diff --check` were validated after updating this audit.
+
+## Preserve single-eval failures through the tool registry
+
+The single-eval tool returned strings for language exceptions and deadlines,
+causing the registry to normalize them as successful tool results. Its argument
+coercion also turned missing code into a string and a string-valued `reset` into
+true. Eval now returns structured error results for validation failures, kernel
+errors/cancellation, and deadlines. Successful output remains compatible.
+
+Extracted shared evaluation-request validation and timeout bounds for eval and
+workpool. Both enforce the same language/code/timeout contracts; only single
+eval allows boolean reset. Unknown fields and coercible invalid values are
+rejected before kernel entry, with indexed diagnostics retained for batches.
+
+Real registry regressions prove exception/deadline error flags and clean success
+after restart. Direct-tool regressions prove malformed input cannot enter a
+kernel, invoke a code object’s coercion, or reset retained Python state. The
+focused eval suite passed 35 checks, including existing workpool and cancellation
+coverage. These checks establish tool outcome fidelity, not live-model quality.
+
+Validation: full `bun run ci` passed (1,906 Bun tests plus 71 EoH tests,
+zero failures), including type/lint/format/dependency/documented-source gates.
+The documentation gate was rerun after updating behavior/ownership documentation;
+`git diff --check` passed. The broader modernization goal remains active.
+
+## Validate and schedule workpool batches before execution
+
+Workpool skipped malformed items, cast unsupported language strings (which the
+manager routed to JS), coerced arbitrary code values, and read `timeoutMs` while
+its advertised field was `timeout_ms`. It immediately submitted every item, so a
+valid batch larger than kernel capacity failed with admission errors. Its tool
+result also omitted the error flag even when items failed.
+
+Workpool now validates the entire 1–32 item batch before kernel entry, rejects
+unknown fields, and enforces language/code/timeout contracts at execution and
+schema seams. It honors `timeout_ms`. Each language has one ordered queue within
+the call; Python/JS queues overlap, fitting the synchronous persistent language
+processes without claiming isolated per-item state. Results retain input order,
+failed items mark the tool result as an error, and cancellation skips queued
+entries. Descriptions now disclose shared state and deadline resets.
+
+Regressions cover invalid later items causing zero kernel calls, the batch cap,
+ten real evaluations with kernel capacity one and measured overlapping language
+queues, deadline application/clean restart, and cancellation with one active
+item while queued same-language items never enter. Queue admission here is scoped
+to each workpool invocation; it does not reserve kernels against unrelated
+concurrent callers.
+
+Validation: final `bun run ci` passed (1,904 Bun tests plus 71 EoH tests,
+zero failures), including type/lint/format/dependency/documented-source gates.
+The documentation gate was rerun after updating behavior documentation;
+`git diff --check` passed. The broader modernization goal remains active.
+
+## Bound stderr diagnostics and preserve attribution
+
+Python stderr bypassed managed output capture and raw kernel stderr was printed
+for every pipe chunk, allowing one evaluation to flood the terminal. Python
+stdout/stderr now share one UTF-8 byte budget and are returned in the same
+validated response, so managed stderr belongs to its actual evaluation. Both
+successful results and errors retain labeled stderr. Large strings are rejected
+before allocating an unbounded encoder buffer in managed Python/JS capture.
+
+Raw stderr remains a separate kernel-level stream. A bounded 64 KiB tail retains
+recent diagnostics with an explicit omission marker; it is attached to observed
+results or kernel-exit errors rather than printed continuously. Consumed raw
+diagnostics do not repeat in later results. Since OS pipes are independent,
+raw diagnostics are labeled kernel-level and may describe earlier/background
+work or arrive with a later result; they are not claimed as exact per-call data.
+
+Regressions cover shared stdout/stderr overflow, Unicode diagnostic content,
+failure attribution, clean next-call output, oversized raw stderr before exit,
+raw diagnostics on successful calls, and byte-bounded tail retention. The
+focused eval suite passed all 29 tests. This closes the raw-stderr output-budget
+audit item from the preceding protocol pass; arbitrary host heap allocation is
+still outside these output guarantees.
+
+Validation: final `bun run ci` passed (1,900 Bun tests plus 71 EoH tests,
+zero failures), including type/lint/format/dependency/documented-source gates.
+The documentation gate was rerun after updating behavior documentation;
+`git diff --check` passed. The broader modernization goal remains active.
+
+## Bound persistent eval output and frame decoding
+
+The eval manager concatenated unbounded stdout before JSON parsing, decoded each
+chunk independently (corrupting split UTF-8), and accepted arbitrary response
+status/field types. Extracted byte-oriented JSON-line framing and response
+validation into a focused kernel protocol module. Frames are bounded at 2 MiB;
+malformed/oversized protocol input stops the kernel and waits for closure before
+rejecting pending requests. Buffered responses are finished on close, after
+stdout drains, rather than prematurely on process exit.
+
+Python print capture and JavaScript console/print capture now enforce a 256 KiB
+UTF-8 output budget per evaluation. Exceeding the managed capture budget returns
+a bounded error and leaves small subsequent evaluations usable. Raw writes that
+bypass capture still meet the parent frame bound and reset the kernel on
+violation. The frame allowance accommodates JSON escaping of bounded output.
+
+Protocol regressions split multibyte text at every byte, handle multiple frames,
+and reject malformed fields/status/JSON or oversized frames. Real-process tests
+exercise both language capture limits and oversized raw Python stdout, verify
+process exit before rejection, and verify clean restart. All 25 focused eval
+checks passed. This does not bound arbitrary host-code heap allocations; Python
+stderr logging remains a separate output-budget audit item.
+
+Validation: final `bun run ci` passed (1,896 Bun tests plus 71 EoH tests,
+zero failures), including type/lint/format/dependency/documented-source gates.
+The documentation gate was rerun after updating behavior/ownership documentation;
+`git diff --check` passed. The broader modernization goal remains active.
+
+## Connect Python and eval execution to runtime cancellation
+
+Added optional signal handling to the kernel manager’s evaluation interface.
+Pre-cancelled requests do not start/reset a kernel. In-flight cancellation stops
+the requested language kernel and waits for closure before returning an aborted
+result, then removes the abort listener. Eval and workpool forward their tool
+signals. Direct Python commands now have runtime-owned admission, active-work
+tracking, cancellation, and shutdown draining through a focused command module.
+Active Python work blocks conversation switching; stopped runtimes reject new
+Python commands. The runtime now creates its kernel manager with its configured
+workspace cwd rather than inheriting the host process cwd.
+
+Real runtime regressions cover correct cwd, interruption/shutdown during a delayed
+write, missing late side effects, dead worker PID, conversation-switch rejection,
+closed admission, and clean state after restart. Kernel/tool tests cover
+pre-cancelled requests preserving existing state, eval/workpool signal forwarding,
+and listener cleanup. Cancellation resets the shared language kernel and can
+reject other pending calls on that kernel, as documented. This closes the direct
+Python turn-cancellation follow-up from the preceding kernel lifecycle pass.
+
+Validation: full `bun run ci` passed (1,891 Bun tests plus 71 EoH tests,
+zero failures), including type/lint/format/dependency/documented-source gates.
+The documentation gate was rerun after updating behavior documentation, and
+`git diff --check` passed. The broader modernization goal remains active.
+
+## Stop timed-out eval kernels before reporting completion
+
+Sandbox scope inspection confirmed that direct host execution is explicitly
+separate from `/sandbox` and the sandbox device. The persistent eval manager,
+however, returned timeout while code kept executing, and its stop method sent a
+signal without awaiting exit. A timed-out calculation could still write files.
+
+Kernel deadlines now remove the timed-out request, stop the language kernel’s
+process group, wait for pipe/process closure, and then report timeout with state
+reset. Other pending calls on that kernel are rejected. Later evaluations can
+restart cleanly. Startup is coalesced across cold concurrent evaluations; stop
+invalidates pending lifecycle work and cannot publish a late live kernel. Input
+pipe errors during startup shutdown are handled. Persistent subprocess state is
+cleared on restart. Misleading comments suggesting the JavaScript convenience
+shims provide security isolation were corrected.
+
+Real-process regressions cover a delayed Python write after a deadline, clean
+state after restart, shared cold startup, awaited shutdown, shutdown during
+startup, and a POSIX descendant that ignores TERM and would otherwise write
+after the deadline. All 18 focused eval tests passed. These changes cover
+deadlines and explicit shutdown; direct Python turn-cancellation wiring remains
+a separate follow-up. Host eval remains outside the sandbox profile.
+
+Validation: final `bun run ci` passed (1,887 Bun tests plus 71 EoH tests,
+zero failures), including type/lint/format/dependency/documented-source gates.
+The documentation gate was rerun after updating kernel behavior documentation;
+`git diff --check` passed. The broader modernization goal remains active.
+
+## Isolate loaded built-in agent catalogs
+
+Catalog loads allocated new arrays/maps but reused the exported built-in
+definition objects and their tool arrays. A caller editing one loaded explorer
+could change another runtime’s prompt or replace its read-only allowlist, and
+later loads inherited that mutation. A regression reproduced this before the
+fix. Each load now copies the definition object and its mutable tool/limit
+fields before applying custom definitions. Exported built-ins and other loaded
+catalogs remain independent of edits to the returned catalog.
+
+The regression loads two catalogs, modifies the first explorer prompt and
+allowlist, then checks the second, a later load, and the built-in template.
+The complete focused delegation suite passed (62 checks). A fresh health probe
+to `127.0.0.1:8080` still could not connect; no live-model quality is claimed.
+
+Validation: full `bun run ci` passed (1,883 Bun tests plus 71 EoH tests,
+zero failures), including type/lint/format/dependency/documented-source gates.
+The documentation gate was rerun after updating ownership documentation, and
+`git diff --check` passed. The broader modernization goal remains active.
+
+## Validate custom agent definitions before catalog replacement
+
+The catalog converted malformed `tools` fields into an omitted allowlist, which
+means all parent tools. It also forwarded invalid counts and deadlines into
+child execution. Added validation before catalog insertion so an invalid file
+cannot replace a prior restricted definition. Supplied identity/model fields
+must be non-empty strings; tool lists must contain names; counts and per-tool
+limits must be positive safe integers; deadlines must round to a supported
+positive millisecond timer. Text fields and tool names are trimmed. Unknown
+extension fields and valid override precedence remain supported.
+
+A table regression attempts fifteen malformed overrides of an existing read-only
+allowlist and verifies that its definition remains intact. A positive case
+checks normalized strings, per-tool limits, and a fractional deadline of 1.001
+seconds (1,001 ms), avoiding floating-point rejection of an intended whole-ms
+duration. Explicit empty tool arrays preserve the documented all-parent-tools
+behavior; invalid non-array/non-string values no longer broaden access.
+
+Validation: final `bun run ci` passed (1,882 Bun tests plus 71 EoH tests,
+zero failures), including type/lint/format/dependency/documented-source gates.
+`git diff --check` passed. The broader modernization goal remains active.
+
+## Separate delegation catalog and admission ownership
+
+The delegation definitions module mixed Markdown/frontmatter discovery, built-in
+agent prompts, FIFO concurrency admission, and child execution/tool factories.
+Extracted the catalog and limiter into focused feature modules. Existing
+definitions imports retain re-exports; discovery-only runtime composition now
+imports the catalog, and built-in tool composition imports the limiter directly.
+Catalog tests moved to a focused file that exercises its own interface. The
+remaining tool-definition module shrank from 782 to 584 lines; the split follows
+independent responsibilities rather than a file-size target.
+
+During extraction, the limiter had an admission race: an immediately acquired
+slot yielded through `await acquire`, allowing a signal to abort before callback
+entry without being rechecked. The callback now rechecks cancellation inside the
+slot’s `try/finally`, so cancellation prevents entry and releases capacity.
+Focused tests cover this race, FIFO ordering after queued cancellation, failure
+release, and listener cleanup. Existing delegation execution, permission, hub,
+process-ownership, and acceptance checks passed after extraction.
+
+Validation: full `bun run ci` passed (1,880 Bun tests plus 71 EoH tests,
+zero failures). The documentation gate was rerun after updating ownership
+documentation: 44 references in 27 pages against 805 source files. Type, lint,
+format and dependency checks passed, as did `git diff --check`. The broader
+modernization goal remains active.
+
+## Recover a goal after abrupt worker death
+
+Expanded the real HTTP goal recovery fixture into two shared scenarios: orderly
+cancellation/flush and abrupt `SIGKILL` during an in-flight provider request.
+The parent verifies an active goal snapshot with two admitted attempts and the
+first evaluator checkpoint before killing the worker. It then starts an entirely
+new process using the same isolated workspace/session. Restoration must be
+paused, retain the five-turn budget and two-attempt count, and run no work before
+explicit resume. The resumed provider request must contain the historical
+checkpoint, actual tool evidence must establish both file outcomes, and the
+final persisted goal must be achieved at attempt three. Both scenarios also
+verify upstream disconnect. Test teardown now waits for worker exit before
+removing the fixture directory.
+
+The existing implementation passed this new crash boundary without production
+changes. This proves the tested process-death path after acknowledged attempt
+persistence. It does not prove power-loss durability, crash safety during a
+rename, exactly-once tool effects, or live evaluator calibration.
+
+Validation: final `bun run ci` passed (1,878 Bun tests plus 71 EoH tests,
+zero failures), including type/lint/format/dependency/documented-source gates.
+`git diff --check` passed. The broader modernization goal remains active.
+
+## Repeated compaction and disk-history recovery soak
+
+Extended `bench:harness-soak` with an optional maintenance interval. It now
+compacts through the public runtime API, saves conversation history to disk,
+stops/recreates the runtime, verifies exact canonical conversation restoration,
+and checks that the next HTTP payload contains the preceding step’s evidence.
+System instructions are rebuilt from the new runtime configuration. Each
+recovery records a history hash, message count, elapsed time, token savings, and
+provider confirmation. A run with recovery boundaries must include at least one
+token-reducing compaction. No-op compaction attempts remain visible in the report.
+
+The first benchmark assumptions were too strict: restore intentionally excludes
+saved system instructions, and repeated shake attempts can legitimately save
+zero additional tokens. The final checks follow those contracts while retaining
+exact conversation equality, positive-compaction coverage, journal ordering, and
+provider-evidence gates.
+
+On this Linux/Bun host, `bun run bench:harness-soak 500 20 50` verified all 500
+steps/1,000 HTTP requests in 25.186 s. Nine orderly runtime recreations were all
+confirmed by the next provider request. Four maintenance attempts reduced tokens
+(7,186, 3,203, 4,301, and 2,192); five reported zero savings. Recovery durations
+ranged from 2.78 to 5.75 ms. Descriptor samples stayed at 17 and ended at 14 after
+shutdown. Heap samples began at 5.74 MiB, peaked at 31.37 MiB, and ended at
+20.93 MiB. Event-loop lag p95/max was 2.95/27.68 ms; largest serialized payload
+was 73,355 characters. Report: `/tmp/logician-harness-soak-BAwQVn/soak-report.json`.
+
+A separate 500-turn run without maintenance also passed (24.906 s, 1,000 HTTP
+requests), with no compaction events. These are bounded scripted observations,
+not a memory-leak proof, live quality score, abrupt-process crash test, or durable
+goal recovery soak. Final `bun run ci` passed (1,877 Bun tests plus 71 EoH
+tests, zero failures), including type/lint/format/dependency/documented-source
+gates; `git diff --check` passed. The broader goal remains active.
+
+## Release cancelled tool-hook waits
+
+Tool preparation and completion awaited native hooks directly. A pre-hook or
+post-hook that ignored its abort signal could indefinitely hold a cancelled
+batch open. Both boundaries now use a shared tool-hook cancellation module.
+Cancelled pre-hooks do not launch their tool, late returned post-hook rewrites
+and termination decisions are ignored, and actual tool evidence is retained.
+Unconfigured hooks bypass the scope entirely. Non-cancellation exceptions still
+propagate and prevent queued tools from being admitted.
+
+The scheduler regression previously required waiting indefinitely for an
+uncooperative sibling hook after another hook failed. It now verifies prompt
+settlement, the original failure, sibling cancellation, and no queued execution
+even after the sibling eventually returns. Additional regressions cover stuck
+pre/post hooks, late decisions, and abort-listener cleanup. These guarantees
+cover harness waits and returned decisions; extensions must still cooperate
+with cancellation to stop their own external side effects or cleanup resources.
+
+Validation: final `bun run ci` passed (1,877 Bun tests plus 71 EoH tests,
+zero failures), including type/lint/format/dependency/documented-source gates.
+`git diff --check` passed. The broader modernization goal remains active.
+
 ## Propagate tool-driven question cancellation
 
 The `ask` tool previously dropped its execution signal when entering the
@@ -601,24 +3739,9 @@ Validation: full `bun run ci` passed (1,792 Bun tests and 71 EoH checks,
 
 ## Current completion audit
 
-The full modernization goal remains active. The evidence below covers implemented
-behavior; it does not establish live-model quality or universal performance.
-
-| Requested outcome | Current evidence | Remaining verification |
-| --- | --- | --- |
-| Better organization and modularity | Package ownership checks, extracted execution/runtime/terminal modules, single-source prompts; full CI | Remaining large-module and documentation-reference audit |
-| Stronger harness | Real CLI scripted tasks and negative controls; provider, lifecycle, cancellation, output, persistence, HTTP goal-recovery regressions, and a 120-turn HTTP soak | Longer-duration/recovery stress and live task outcomes |
-| More responsive agent | Measured render/Git/tool-discovery work in this log; asynchronous sandbox and tmux probes | End-to-end latency under representative live workloads |
-| Better sandbox option | Session-owned policy, fail-closed isolation, real Bubblewrap filesystem/environment/timeout/capture tests | Continue reviewing policy documentation against actual capability exposure |
-| Better Auto option | Runtime profile/status/settings checks and real CLI truncated-response controls | Live continuation calibration and remaining settings-application audit |
-| `/goal` support | Immediate work, evaluation, bounded attempts, cancellation, disk checkpoints, storage-failure/recovery tests | Live evaluator calibration and sustained-duration recovery |
-| Up-to-date design | Checked-out pi/oh-my-pi comparison and linked primary protocol/harness sources | No claim of state-of-the-art benchmark parity without task-level evidence |
-
-The configured local endpoint was rechecked during the hyperlink pass:
-`127.0.0.1:8080`, model `default-model`; the health request could not connect.
-This prevents new live-model results, but independent audits and offline runtime
-evaluations remain available. It is not a global blocker.
-
+The [Modernization Status page](../architecture/modernization-status.md) owns the
+current scope, evidence summary, and remaining verification priorities. This
+chronological log retains the detailed observations and historical results.
 
 This comparison uses the checked-out sources in `repos/pi` and
 `repos/oh-my-pi`, rather than assuming their current upstream behavior.

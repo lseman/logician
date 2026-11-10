@@ -149,3 +149,23 @@ test("an already-aborted check never invokes the evaluator", async () => {
 	expect(evaluated).toBe(false);
 	expect(result.errors).toHaveLength(1);
 });
+
+test("model hook arguments preserve dollar replacement sequences literally", async () => {
+	const input = "$& $$ $` $' $ARGUMENTS";
+	const backend = new FakeBackend([
+		messages => {
+			expect(messages.at(-1)?.content).toBe(`Check ${input} then ${input}`);
+			return textResponse('{"ok":true}');
+		},
+	]);
+	const evaluate = createHookEvaluator({
+		config: () => ({ model: "fake", baseUrl: "http://fake" }),
+		backend: () => backend,
+		tools: () => [],
+	});
+	await evaluate(
+		{ type: "prompt", prompt: "Check $ARGUMENTS then $ARGUMENTS" },
+		input,
+		new AbortController().signal,
+	);
+});

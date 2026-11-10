@@ -60,7 +60,7 @@ function canonicalizeToolCallValue(value: unknown): unknown {
 		return value;
 	}
 	const input = value as Record<string, unknown>;
-	const output: Record<string, unknown> = {};
+	const output: Record<string, unknown> = Object.create(null);
 	for (const key of Object.keys(input).sort()) {
 		// Strip intent fields used by some providers/harnesses — they carry
 		// no semantic meaning for duplicate detection.
@@ -68,6 +68,16 @@ function canonicalizeToolCallValue(value: unknown): unknown {
 		output[key] = canonicalizeToolCallValue(input[key]);
 	}
 	return output;
+}
+
+// Malformed provider arguments still need stable guard identity. Execution owns
+// argument validation; the post-turn guard must not turn that failure into a crash.
+function canonicalizeToolCallArguments(args: string): string {
+	try {
+		return JSON.stringify(canonicalizeToolCallValue(JSON.parse(args || "{}")));
+	} catch {
+		return args;
+	}
 }
 
 // Normalize a single string leaf so timestamps and whitespace noise don't
@@ -127,6 +137,7 @@ export class LoopDetector {
 	#failThreshold: number;
 	#failSignatureCounts = new Map<string, number>();
 	#failCategoryCounts = new Map<string, number>();
+	// A failed mutation must not block a diagnostic read of the same path.
 	#failPathCounts = new Map<string, number>();
 
 	constructor(options: LoopDetectorOptions = {}) {
@@ -168,17 +179,18 @@ export class LoopDetector {
 			return null;
 		}
 
-		// Canonicalise: sort keys in args, sort calls by name then id.
-		const calls = toolCalls.map(tc => ({
-			...tc,
-			arguments: JSON.stringify(
-				canonicalizeToolCallValue(JSON.parse(tc.arguments || "{}")),
-			),
-		}));
-		calls.sort(
-			(a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id),
+		// Compare a multiset of calls, independently of provider-generated IDs.
+		// Sorting encoded pairs also preserves repeated calls within a batch.
+		const hash = JSON.stringify(
+			toolCalls
+				.map(tc =>
+					JSON.stringify([
+						tc.name,
+						canonicalizeToolCallArguments(tc.arguments),
+					]),
+				)
+				.sort(),
 		);
-		const hash = JSON.stringify(calls.map(tc => [tc.name, tc.arguments]));
 
 		if (hash === this.#lastHash) {
 			this.#batchCount++;
@@ -209,9 +221,7 @@ export class LoopDetector {
 					: text;
 		}
 
-		const argSummary = JSON.stringify(
-			canonicalizeToolCallValue(JSON.parse(reportCall.arguments || "{}")),
-		)
+		const argSummary = canonicalizeToolCallArguments(reportCall.arguments)
 			.replace(/\s+/g, " ")
 			.trim();
 
@@ -253,24 +263,24 @@ export class LoopDetector {
 			};
 		}
 
-		// Per-call duplicate guard.
-		if (this.#dupThreshold <= 0) return { block: false };
-
 		const sig = this.#callSignature(name, args);
 
-		if (sig === this.#lastCallSignature) {
-			this.#consecutiveCallCount++;
-		} else {
-			this.#lastCallSignature = sig;
-			this.#consecutiveCallCount = 1;
-		}
+		// Duplicate and failure guards have independent enable switches.
+		if (this.#dupThreshold > 0) {
+			if (sig === this.#lastCallSignature) {
+				this.#consecutiveCallCount++;
+			} else {
+				this.#lastCallSignature = sig;
+				this.#consecutiveCallCount = 1;
+			}
 
-		if (this.#consecutiveCallCount >= this.#dupThreshold) {
-			return {
-				block: true,
-				guard: "duplicate",
-				message: this.#dupMessage(name, this.#consecutiveCallCount),
-			};
+			if (this.#consecutiveCallCount >= this.#dupThreshold) {
+				return {
+					block: true,
+					guard: "duplicate",
+					message: this.#dupMessage(name, this.#consecutiveCallCount),
+				};
+			}
 		}
 
 		if (this.#failThreshold > 0) {
@@ -280,7 +290,8 @@ export class LoopDetector {
 			}
 			if (
 				path &&
-				(this.#failPathCounts.get(path) || 0) >= this.#failThreshold
+				(this.#failPathCounts.get(JSON.stringify([name, path])) || 0) >=
+					this.#failThreshold
 			) {
 				return this.#tripFailure(name, `\`${path}\``);
 			}
@@ -300,14 +311,14 @@ export class LoopDetector {
 		const sig = this.#callSignature(name, args);
 		inc(this.#failSignatureCounts, sig);
 		const path = callPath(args);
-		if (path) inc(this.#failPathCounts, path);
+		if (path) inc(this.#failPathCounts, JSON.stringify([name, path]));
 		inc(this.#failCategoryCounts, failureCategory(name, result));
 	}
 
 	recordSuccess(name: string, args: string): void {
 		this.#failSignatureCounts.delete(this.#callSignature(name, args));
 		const path = callPath(args);
-		if (path) this.#failPathCounts.delete(path);
+		if (path) this.#failPathCounts.delete(JSON.stringify([name, path]));
 		for (const cat of this.#failCategoryCounts.keys()) {
 			if (cat.startsWith(`${name} `)) {
 				this.#failCategoryCounts.delete(cat);
@@ -318,14 +329,7 @@ export class LoopDetector {
 	// ── Helpers ────────────────────────────────────────────────────────
 
 	#callSignature(name: string, args: string): string {
-		try {
-			const canon = JSON.stringify(
-				canonicalizeToolCallValue(JSON.parse(args || "{}")),
-			);
-			return `${name} ${canon}`;
-		} catch {
-			return `${name} ${args || ""}`;
-		}
+		return `${name} ${canonicalizeToolCallArguments(args)}`;
 	}
 
 	#batchLoopMessage(name: string, count: number): string {

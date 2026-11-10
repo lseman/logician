@@ -259,3 +259,93 @@ void test("cancelled approval releases a legacy waiter and never installs a late
 		"ask",
 	);
 });
+
+void test("malformed approval handler replies fail closed without executing or remembering approval", async () => {
+	for (const answer of [
+		undefined,
+		null,
+		true,
+		false,
+		"yes",
+		"ALLOW",
+		{},
+		["allow"],
+	]) {
+		const registry = registryWithBash();
+		let executions = 0;
+		const tool = registry.get("bash");
+		assert.ok(tool);
+		tool.execute = async () => {
+			executions++;
+			return { content: "unexpected" };
+		};
+		const permissions = new PermissionPolicy({ mode: "ask" });
+		const batch = await run(
+			registry,
+			callFor("make build"),
+			permissions,
+			(async () => answer) as Parameters<typeof run>[3],
+		);
+		assert.equal(executions, 0);
+		assert.match(
+			String(firstMessage(batch).content),
+			/Tool call denied.*invalid decision/,
+		);
+		assert.equal(batch.permissionDenials, 1);
+		assert.ok(
+			batch.events.some(
+				event =>
+					event.type === "tool_permission_decision" &&
+					event.decision === "deny" &&
+					event.source === "fail_closed",
+			),
+		);
+		assert.equal(
+			permissions.evaluate(callFor("make build"), { command: "make build" })
+				.decision,
+			"ask",
+		);
+	}
+});
+
+void test("cancelled permission publication releases the batch and cannot open a late approval", async () => {
+	const registry = registryWithBash();
+	const permissions = new PermissionPolicy({ mode: "ask" });
+	const controller = new AbortController();
+	const publishing = Promise.withResolvers<void>();
+	const publication = Promise.withResolvers<void>();
+	let approvals = 0;
+	const pending = executeToolBatch({
+		registry,
+		permissions,
+		signal: controller.signal,
+		toolCalls: [callFor("echo safe")],
+		rawStopReason: "stop",
+		iteration: 1,
+		onPermissionRequest: async () => {
+			approvals++;
+			return "always";
+		},
+		emit: event => {
+			if (event.type === "tool_permission_request") {
+				publishing.resolve();
+				return publication.promise;
+			}
+		},
+	});
+	await publishing.promise;
+	controller.abort();
+	const batch = await pending;
+	assert.equal(batch.executedToolCallIds.length, 0);
+	assert.equal(batch.permissionDenials, 0);
+	assert.match(String(firstMessage(batch).content), /cancelled/);
+	assert.equal(approvals, 0);
+	publication.resolve();
+	await new Promise(resolve => setImmediate(resolve));
+	assert.equal(approvals, 0);
+	assert.equal(
+		permissions.evaluate(callFor("echo safe"), { command: "echo safe" })
+			.decision,
+		"ask",
+	);
+});

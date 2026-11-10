@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { RuntimeEvent } from "@logician/log-core/events";
-import { TurnOrchestrator } from "../../application/services/turn-orchestrator.ts";
+import { TurnOrchestrator } from "../../application/lifecycle/turn-orchestrator.ts";
 
 describe("TurnOrchestrator", () => {
 	test("orders prerequisites while keeping MCP discovery non-blocking", async () => {
@@ -69,7 +69,7 @@ describe("TurnOrchestrator", () => {
 
 function cancellableTurns(
 	overrides: Partial<
-		import("../../application/services/turn-orchestrator.ts").TurnOrchestratorDependencies
+		import("../../application/lifecycle/turn-orchestrator.ts").TurnOrchestratorDependencies
 	> = {},
 ) {
 	const started: string[] = [];

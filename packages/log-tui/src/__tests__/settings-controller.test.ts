@@ -107,3 +107,63 @@ void test("settings exposes tri-state guards and every inference provider mode",
 		save.mockRestore();
 	}
 });
+
+void test("rejected settings stay open for retry without saving or reporting success", () => {
+	const messages: string[] = [];
+	const notifications: Array<[string, string | undefined]> = [];
+	let removed = 0;
+	let rendered = 0;
+	let applied = 0;
+	let reject = true;
+	const ctx = {
+		bridge: {
+			updateSettings: () => {
+				if (reject) throw new Error("capability unavailable");
+				applied++;
+			},
+		},
+		settingsSelector: {
+			setMessage: (message: string) => messages.push(message),
+		},
+		tui: {
+			requestRender: () => {
+				rendered++;
+			},
+			removeOverlay: () => {
+				removed++;
+			},
+			setShowHardwareCursor: () => {},
+		},
+		statusPanel: { update: () => {} },
+		transcript: { getTurns: () => [] },
+		transcriptDisplay: { setTurns: () => {} },
+		notify: (message: string, level?: string) =>
+			notifications.push([message, level]),
+	} as unknown as Parameters<typeof handleSettingsSelectorAction>[0];
+	const save = spyOn(configuration, "saveConfigField").mockReturnValue(true);
+	try {
+		const action = {
+			type: "change",
+			settingName: "Temperature",
+			value: "0.3",
+		} as const;
+		handleSettingsSelectorAction(ctx, action);
+		assert.equal(removed, 0);
+		assert.equal(save.mock.calls.length, 0);
+		assert.equal(applied, 0);
+		assert.match(
+			messages.at(-1) ?? "",
+			/Could not apply Temperature: capability unavailable/,
+		);
+		assert.equal(notifications.at(-1)?.[1], "error");
+		assert.ok(rendered > 0);
+		reject = false;
+		handleSettingsSelectorAction(ctx, action);
+		assert.equal(applied, 1);
+		assert.equal(removed, 1);
+		assert.deepEqual(save.mock.calls, [["temperature", 0.3]]);
+		assert.equal(notifications.at(-1)?.[1], "success");
+	} finally {
+		save.mockRestore();
+	}
+});

@@ -33,8 +33,8 @@ export function setInferenceMode(
 ): void {
 	if (!INFERENCE_MODE_ORDER.includes(mode as InferenceMode)) return;
 	const oldMode = ctx.inferenceMode;
-	ctx.inferenceMode = mode as InferenceMode;
 	ctx.bridge.updateSettings({ inferenceMode: mode as InferenceMode });
+	ctx.inferenceMode = mode as InferenceMode;
 	ctx.statusPanel.update({ inferenceMode: mode });
 	if (oldMode !== mode && options.notify !== false) {
 		const labels: Record<string, string> = {
@@ -70,12 +70,12 @@ export function applyThinkingLevel(
 	level: string,
 	options: { persist?: boolean } = {},
 ): void {
-	ctx.thinkingLevel = level;
 	ctx.bridge.updateSettings({
 		thinkingLevel: level as Parameters<
 			AgentRuntime["updateSettings"]
 		>[0]["thinkingLevel"],
 	});
+	ctx.thinkingLevel = level;
 	ctx.statusPanel.update({ thinkingLevel: level });
 	if (options.persist === true) saveConfigField("thinkingLevel", level);
 }

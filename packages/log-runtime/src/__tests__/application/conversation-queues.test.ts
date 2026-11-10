@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { AgentSession } from "@logician/log-core/session";
-import { ConversationQueues } from "../../application/services/conversation-queues.ts";
+import { ConversationQueues } from "../../application/conversation/conversation-queues.ts";
 
 describe("ConversationQueues", () => {
 	test("returns safe empty values without a live session", () => {

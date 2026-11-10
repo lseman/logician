@@ -214,53 +214,65 @@ void test("auto inference adapts sampling params from the objective", async () =
 	assert.equal(selection.effectiveMode, "analytical");
 });
 
-void test("auto inference escalates after repeated tool failures", async () => {
-	const events: AgentEvent[] = [];
-	const backend = new FakeBackend([
-		() => ({
-			content: "trying the build",
-			toolCalls: [{ id: "1", name: "noop", arguments: "{}" }],
-			stopReason: "stop" as const,
-		}),
-		() => ({
-			content: "retrying the build",
-			toolCalls: [{ id: "2", name: "noop", arguments: "{}" }],
-			stopReason: "stop" as const,
-		}),
-		(_messages, options) => {
-			assert.equal(options.temperature, 0.6);
-			return textResponse("Task complete.");
-		},
-	]);
-	const toolWithFailures: Tool = {
-		name: "noop",
-		description: "fails twice then the loop stops asking",
-		parameters: { type: "object", properties: {} },
-		execute: async () => "error: build failed",
-	};
-	await runAgentLoop(
-		{ systemPrompt: "test", messages: [], tools: [toolWithFailures] },
-		[user("fix the build")],
-		{
-			...makeConfig({ inferenceMode: "auto", tools: [toolWithFailures] }),
-			backend,
-		},
-		event => {
-			events.push(event);
-		},
-	);
-	const selections = events.filter(
-		event => event.type === "inference_mode_selected",
-	);
-	assert.ok(
-		selections.some(
-			event =>
-				event.type === "inference_mode_selected" &&
-				event.effectiveMode === "thinking-coding" &&
-				event.reason.includes("repeated tool failures"),
-		),
-	);
-});
+for (const failure of ["legacy text", "structured status"] as const) {
+	void test(`auto inference escalates after repeated tool failures (${failure})`, async () => {
+		const events: AgentEvent[] = [];
+		const backend = new FakeBackend([
+			() => ({
+				content: "trying the build",
+				toolCalls: [{ id: "1", name: "noop", arguments: "{}" }],
+				stopReason: "stop" as const,
+			}),
+			() => ({
+				content: "retrying the build",
+				toolCalls: [{ id: "2", name: "noop", arguments: "{}" }],
+				stopReason: "stop" as const,
+			}),
+			(_messages, options) => {
+				assert.ok(_messages.every(message => !("isError" in message)));
+				assert.equal(options.temperature, 0.6);
+				return textResponse("Task complete.");
+			},
+		]);
+		const toolWithFailures: Tool = {
+			name: "noop",
+			description: "fails twice then the loop stops asking",
+			parameters: { type: "object", properties: {} },
+			execute: async () =>
+				failure === "legacy text"
+					? "error: build failed"
+					: { content: "missing input", isError: true },
+		};
+		const history = await runAgentLoop(
+			{ systemPrompt: "test", messages: [], tools: [toolWithFailures] },
+			[user("fix the build")],
+			{
+				...makeConfig({ inferenceMode: "auto", tools: [toolWithFailures] }),
+				backend,
+			},
+			event => {
+				events.push(event);
+			},
+		);
+		assert.deepEqual(
+			history
+				.filter(message => message.role === "tool")
+				.map(message => message.isError),
+			failure === "structured status" ? [true, true] : [undefined, undefined],
+		);
+		const selections = events.filter(
+			event => event.type === "inference_mode_selected",
+		);
+		assert.ok(
+			selections.some(
+				event =>
+					event.type === "inference_mode_selected" &&
+					event.effectiveMode === "thinking-coding" &&
+					event.reason.includes("repeated tool failures"),
+			),
+		);
+	});
+}
 
 void test("provider payload hooks preserve transport fields", async () => {
 	const backend = new FakeBackend([
@@ -634,7 +646,7 @@ void test("transformContext does not trigger a stale onContextCompacted echo", a
 	);
 });
 
-void test("retry proceeds without delay after abort signal during retry_start", async () => {
+void test("cancellation during retry_start prevents another provider attempt", async () => {
 	const controller = new AbortController();
 	const events: AgentEvent[] = [];
 	const backend = new FakeBackend([
@@ -661,9 +673,13 @@ void test("retry proceeds without delay after abort signal during retry_start", 
 			if (event.type === "agent_retry_start") controller.abort();
 		},
 	);
-	// Without retry delay, the retry proceeds immediately
-	assert.equal(backend.calls, 2);
-	assert.ok(backend.calls === 2);
+	assert.equal(backend.calls, 1);
+	assert.deepEqual(
+		events
+			.filter(event => event.type === "agent_end")
+			.map(event => event.status),
+		["cancelled"],
+	);
 });
 
 void test("aborting an in-flight provider request does not emit a fake retry", async () => {
@@ -1535,3 +1551,74 @@ void test("a tool call with unparseable JSON arguments is sanitized before it re
 	);
 	assert.match(String(toolResult?.content), /not executed.*truncated/i);
 });
+
+for (const source of ["tool result", "post hook"] as const) {
+	void test(`Auto respects explicit success from ${source} despite failure words`, async () => {
+		const events: AgentEvent[] = [];
+		let executions = 0;
+		const tool: Tool = {
+			...noop,
+			cacheable: true,
+			execute: async () => {
+				executions++;
+				return {
+					content: "Error handling review: no failed checks",
+					isError: source === "post hook",
+				};
+			},
+		};
+		const backend = new FakeBackend([
+			() => ({
+				content: "checking",
+				toolCalls: [{ id: "1", name: "noop", arguments: "{}" }],
+				stopReason: "stop",
+			}),
+			() => ({
+				content: "checking again",
+				toolCalls: [{ id: "2", name: "noop", arguments: "{}" }],
+				stopReason: "stop",
+			}),
+			messages => {
+				assert.ok(messages.every(message => !("isError" in message)));
+				return textResponse("done");
+			},
+		]);
+		const history = await runAgentLoop(
+			{ messages: [], tools: [tool] },
+			[user("implement the feature")],
+			{
+				...makeConfig({ inferenceMode: "auto", tools: [tool] }),
+				backend,
+				hooks:
+					source === "post hook"
+						? { afterToolCall: () => ({ isError: false }) }
+						: undefined,
+			},
+			event => {
+				events.push(event);
+			},
+		);
+		assert.deepEqual(
+			history
+				.filter(message => message.role === "tool")
+				.map(message => message.isError),
+			[false, false],
+		);
+		assert.equal(executions, source === "tool result" ? 1 : 2);
+		assert.ok(
+			events.some(
+				event =>
+					event.type === "inference_mode_selected" &&
+					event.effectiveMode === "instruct-coding",
+			),
+		);
+		assert.equal(
+			events.some(
+				event =>
+					event.type === "inference_mode_selected" &&
+					event.reason.includes("repeated tool failures"),
+			),
+			false,
+		);
+	});
+}

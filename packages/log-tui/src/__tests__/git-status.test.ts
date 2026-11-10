@@ -95,3 +95,66 @@ describe("asynchronous Git diagnostics", () => {
 		expect(published).toBe(false);
 	});
 });
+
+test("a refresh queued at publication completion is drained before the original refresh settles", async () => {
+	let reads = 0;
+	const published: string[] = [];
+	const status = {
+		branch: "",
+		commit: "",
+		modified: 0,
+		staged: 0,
+		untracked: 0,
+		ahead: 0,
+		behind: 0,
+		addedLines: 0,
+		removedLines: 0,
+	};
+	const monitor = new GitStatusMonitor(
+		snapshot => {
+			published.push(snapshot.branch);
+			if (published.length === 1)
+				queueMicrotask(() => {
+					void monitor.refresh();
+				});
+		},
+		async () => ({ ...status, branch: String(++reads) }),
+	);
+	try {
+		await monitor.refresh();
+		expect(reads).toBe(2);
+		expect(published).toEqual(["1", "2"]);
+	} finally {
+		monitor.dispose();
+	}
+});
+
+test("disposal at publication completion prevents a queued follow-up read", async () => {
+	let reads = 0;
+	const status = {
+		branch: "",
+		commit: "",
+		modified: 0,
+		staged: 0,
+		untracked: 0,
+		ahead: 0,
+		behind: 0,
+		addedLines: 0,
+		removedLines: 0,
+	};
+	const monitor = new GitStatusMonitor(
+		() =>
+			queueMicrotask(() => {
+				void monitor.refresh();
+				monitor.dispose();
+			}),
+		async () => {
+			reads++;
+			return status;
+		},
+	);
+	await monitor.refresh();
+	expect(reads).toBe(1);
+	await monitor.refresh();
+	expect(reads).toBe(1);
+});

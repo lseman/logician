@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { runQueueCommand } from "../../application/services/queue-command.ts";
+import { runQueueCommand } from "../../application/commands/queue-command.ts";
 
 function target(overrides: Record<string, unknown> = {}) {
 	return {

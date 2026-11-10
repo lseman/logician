@@ -5,6 +5,21 @@ description: Lifecycle hooks — when they fire, what they receive, and how to u
 
 # Hook System
 
+## Passive observers
+
+Runtime event subscribers, transcript-change listeners, goal-state observers,
+and task-progress listeners report state without returning
+execution decisions. They share notifyObserver in
+`packages/log-core/src/lifecycle/observers.ts`: synchronous exceptions and async
+rejections are isolated, while callback invocation remains synchronous and is
+not awaited. An observer still owns its own ongoing work and cancellation.
+Active hooks below retain their documented decision and error contracts.
+An optional error sink preserves owner-specific diagnostics; its own failures
+are isolated too. Task-store listeners retain their existing error log while
+async rejection cannot undo a committed mutation or stop later listeners.
+
+## Lifecycle hooks
+
 The hook system provides lifecycle callbacks at key points in the agent loop. Hooks are registered on the `HookBus` and can observe, modify, or short-circuit agent behavior.
 
 Related handlers can be registered as a named `PolicyModule`. A policy declares
@@ -12,6 +27,26 @@ whether its decision is deterministic, prompt-backed, or agent-backed, plus an
 optional deadline. The bus applies cancellation and emits structured
 `policy_evaluation` lifecycle records with policy identity, duration, status,
 and decision. Ordinary hooks remain supported for lightweight extensions.
+
+Tool hooks (`beforeToolCall` and `afterToolCall`) receive a scoped abort signal.
+On cancellation the harness releases its wait and discards late returned
+rewrites or termination decisions. A cancelled pre-hook cannot launch its tool;
+a cancelled post-hook preserves the result already produced by the tool.
+The native startup, tool-choice, context-rendering, preparation, steering,
+follow-up, stop, provider-request, provider-payload, provider-response, and native
+compaction hooks use the same cancellation boundary. The payload hook receives
+the request signal and aborts its transform before transport dispatch. Cancelled
+response hooks cannot advance to tool execution. Host compaction callbacks
+accept an optional third signal. Run-triggered session compaction carries it
+through pre-hooks, compatibility subprocesses, engine waits, and post notifications;
+cancelled stages discard their late results and do not advance the transaction.
+Manual compaction retains its independent lifecycle. Cancelled
+preparation cannot replace canonical history, and cancelled continuation hooks
+cannot promote an interrupted run to completion or start another request.
+Pre-aborted calls do not enter these hooks. Hooks must use the signal to stop
+their own I/O and release resources: abandoning a JavaScript callback does not
+prevent arbitrary external side effects. Non-cancellation hook errors still
+propagate and stop admission of queued tools.
 
 ```typescript
 bus.registerPolicy({
@@ -313,7 +348,10 @@ loop. Returning the original history would replay it. Named hook bundles use
 per-event identities and roll back if registration fails. `getToolChoice` is a
 run-control hook and participates in composition.
 
-Per-turn hooks receive the run's cancellation signal as their second argument.
+Per-turn hooks receive the run's cancellation signal as their second argument. The
+host refreshNextTurnConfig callback also accepts an optional scoped signal;
+cancellation releases the wait and discards late settings before preparation.
+Callbacks that accept no arguments remain compatible.
 `afterProviderResponse` is awaited before assistant events and tool execution;
 assistant event delivery is awaited before advancing the phase.
 

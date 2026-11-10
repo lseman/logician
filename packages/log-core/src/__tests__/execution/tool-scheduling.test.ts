@@ -253,3 +253,63 @@ test("free slots admit new work without waiting for a slow sibling", async () =>
 		"3",
 	]);
 });
+
+for (const barrier of ["sequential", "throw", "invalid"] as const) {
+	test(`argument-dependent scheduling honors hook-revised barriers (${barrier})`, async () => {
+		const sharedEntered = Promise.withResolvers<void>();
+		const releaseShared = Promise.withResolvers<void>();
+		const exclusiveEntered = Promise.withResolvers<void>();
+		const releaseExclusive = Promise.withResolvers<void>();
+		const started: number[] = [];
+		const resolved: unknown[] = [];
+		const tool = makeTool(async args => {
+			const index = Number(args.index);
+			started.push(index);
+			if (index < 2) {
+				if (started.length === 2) sharedEntered.resolve();
+				await releaseShared.promise;
+			}
+			if (index === 2) {
+				exclusiveEntered.resolve();
+				await releaseExclusive.promise;
+			}
+			return String(index);
+		});
+		tool.executionMode = args => {
+			resolved.push(args.mode);
+			if (args.mode !== "barrier") return "parallel";
+			if (barrier === "throw") throw new Error("resolver failed");
+			return barrier as "sequential";
+		};
+		const running = executeToolBatch({
+			...batchOptions(tool, calls(5)),
+			hooks: {
+				beforeToolCall: ({ args }) => ({
+					args: { ...args, mode: args.index === 2 ? "barrier" : "shared" },
+				}),
+			},
+		});
+		await sharedEntered.promise;
+		expect(started).toEqual([0, 1]);
+		releaseShared.resolve();
+		await exclusiveEntered.promise;
+		expect(started).toEqual([0, 1, 2]);
+		releaseExclusive.resolve();
+		const batch = await running;
+		expect(started).toEqual([0, 1, 2, 3, 4]);
+		expect(resolved).toEqual([
+			"shared",
+			"shared",
+			"barrier",
+			"shared",
+			"shared",
+		]);
+		expect(batch.messages.map(message => message.content)).toEqual([
+			"0",
+			"1",
+			"2",
+			"3",
+			"4",
+		]);
+	});
+}

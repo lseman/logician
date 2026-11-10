@@ -21,6 +21,7 @@ export class CancellationError extends Error {
 export interface CancellationScopeOptions {
 	operation: string;
 	parent?: AbortSignal | undefined;
+	/** 0/undefined disables the deadline; positive fractional milliseconds round upward. */
 	timeoutMs?: number | undefined;
 }
 
@@ -40,6 +41,18 @@ export class CancellationScope {
 
 	constructor(readonly options: CancellationScopeOptions) {
 		const { parent, timeoutMs } = options;
+		if (
+			timeoutMs !== undefined &&
+			(!Number.isFinite(timeoutMs) ||
+				timeoutMs < 0 ||
+				timeoutMs > 2_147_483_647)
+		) {
+			throw new RangeError(
+				"Cancellation timeout must be a finite number from 0 to 2147483647 ms",
+			);
+		}
+		const deadlineMs =
+			timeoutMs === undefined ? undefined : Math.ceil(timeoutMs);
 		if (parent) {
 			const abortFromParent = () =>
 				this.abort(
@@ -57,17 +70,17 @@ export class CancellationScope {
 					parent.removeEventListener("abort", abortFromParent);
 			}
 		}
-		if (timeoutMs !== undefined && timeoutMs > 0 && !this.signal.aborted) {
+		if (deadlineMs !== undefined && deadlineMs > 0 && !this.signal.aborted) {
 			this.deadlineTimer = setTimeout(
 				() =>
 					this.abort(
 						new CancellationError(
-							`${options.operation} timed out after ${timeoutMs}ms`,
+							`${options.operation} timed out after ${deadlineMs}ms`,
 							"timeout",
 							options.operation,
 						),
 					),
-				timeoutMs,
+				deadlineMs,
 			);
 		}
 	}

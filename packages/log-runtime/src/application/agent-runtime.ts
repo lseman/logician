@@ -1,7 +1,7 @@
 import path from "node:path";
 import { GoalStore } from "../features/commands/goal-store.ts";
-import { GoalController } from "./services/goal-controller.ts";
-import { evaluateGoalEvidence } from "./services/goal-evaluator.ts";
+import { GoalController } from "./goals/goal-controller.ts";
+import { evaluateGoalEvidence } from "./goals/goal-evaluator.ts";
 /** Coordinates one interactive agent session and its runtime integrations. */
 
 import type {
@@ -12,11 +12,7 @@ import type {
 	SessionStore,
 	Tool,
 } from "@logician/log-core";
-import {
-	estimateChatPayloadTokensHeuristic,
-	OpenAIBackend,
-	type ToolRegistry,
-} from "@logician/log-core";
+import { OpenAIBackend, type ToolRegistry } from "@logician/log-core";
 import type { RuntimeEvent } from "@logician/log-core/events";
 import type { PermissionMode } from "@logician/log-core/permissions";
 import type { AgentSession } from "@logician/log-core/session";
@@ -27,11 +23,12 @@ import {
 import {
 	contextSources,
 	inspectContext,
+	measureInspectionTokens,
 } from "../context/context-inspector.ts";
 import { buildDefaultSystemPrompt } from "../context/system-prompt.ts";
 import { RuntimeEventBus } from "../events/runtime-event-bus.ts";
 import { executionCommand } from "../features/commands/execution-command.ts";
-import { createKernelManager } from "../features/eval/kernel-manager.ts";
+
 import type { ExtensionRegistry } from "../features/extensions/extensions.ts";
 import type { InteractionGateway } from "../features/interactions/interaction-gateway.ts";
 import { LegroomGateway } from "../features/legroom/legroom-gateway.ts";
@@ -45,43 +42,44 @@ import { MemoriamGateway } from "../features/memoriam/memoriam-gateway.ts";
 import type { Prompt } from "../features/prompts/loader.ts";
 import type { RepositoryMap } from "../features/repository-map/repository-map.ts";
 import type { Skill } from "../features/skills/loader.ts";
-import type { TaskPhase } from "../features/tasks/todo.ts";
-import { getTasks, onTodosChanged } from "../features/tasks/todo.ts";
 import type { SandboxProfile } from "../tools/sandbox.ts";
 import { DetachedProcessScope } from "../utilities/process-scope.ts";
 import {
 	createRuntimeContext,
 	type RuntimeContext,
 } from "./capability-context.ts";
+import { CommandDispatcher } from "./commands/command-dispatcher.ts";
+import { ProcessCommands } from "./commands/process-command.ts";
+import { PythonCommands } from "./commands/python-command.ts";
+import { SandboxCommand } from "./commands/sandbox-command.ts";
+import { createAgentConfig } from "./configuration/agent-config-factory.ts";
+import { ModelSelector } from "./configuration/model-selector.ts";
+import { createRuntimeCfgHandler } from "./configuration/runtime-cfg.ts";
+import { RuntimeConfiguration } from "./configuration/runtime-configuration.ts";
+import type { RuntimeSettingsView } from "./configuration/settings-gateway.ts";
+import { ConversationIdentity } from "./conversation/conversation-identity.ts";
+import { ConversationSession } from "./conversation/conversation-session.ts";
+import { SessionKernels } from "./conversation/session-kernels.ts";
+import { AgentCoordinator } from "./delegation/agent-coordinator.ts";
 import {
 	buildPluginRuntimeEnv,
 	resolveWebSearchConfig,
 } from "./environment.ts";
-import { createAgentConfig } from "./services/agent-config-factory.ts";
-import { AgentCoordinator } from "./services/agent-coordinator.ts";
-import { CommandDispatcher } from "./services/command-dispatcher.ts";
-import { ConversationIdentity } from "./services/conversation-identity.ts";
-import { ConversationSession } from "./services/conversation-session.ts";
-import { PluginLifecycle } from "./services/plugin-lifecycle.ts";
-import { ProcessCommands } from "./services/process-command.ts";
-import { RuntimeActivity } from "./services/runtime-activity.ts";
-import { createRuntimeCfgHandler } from "./services/runtime-cfg.ts";
-import { RuntimeConfiguration } from "./services/runtime-configuration.ts";
-import { RuntimeLifecycle } from "./services/runtime-lifecycle.ts";
-import { RuntimeRules } from "./services/runtime-rules.ts";
+import { RuntimeActivity } from "./events/runtime-activity.ts";
 import {
 	projectInitializationStatus,
 	projectRuntimeStatus,
 	runtimeToolNames,
-} from "./services/runtime-status.ts";
-import { SandboxCommand } from "./services/sandbox-command.ts";
-import { createTodoHooks } from "./services/todo-hooks.ts";
-import { TurnOrchestrator } from "./services/turn-orchestrator.ts";
-import { SessionRunner } from "./session-runner.ts";
-import { ModelSelector } from "./support/model-selector.ts";
+} from "./events/runtime-status.ts";
+import { PluginLifecycle } from "./lifecycle/plugin-lifecycle.ts";
+import { RuntimeLifecycle } from "./lifecycle/runtime-lifecycle.ts";
+import { RuntimeWork } from "./lifecycle/runtime-work.ts";
+import { SessionRunner } from "./lifecycle/session-runner.ts";
+import { TurnOrchestrator } from "./lifecycle/turn-orchestrator.ts";
+import { RuntimeRules } from "./rules/runtime-rules.ts";
 import { buildToolRegistry } from "./support/runtime-context.ts";
 import { ToolRouter } from "./support/tool-router.ts";
-import { TodoTracker } from "./todo-tracker.ts";
+import { RuntimeTasks } from "./tasks/runtime-tasks.ts";
 
 export { findJbPrompt } from "./project-prompt.ts";
 
@@ -109,13 +107,15 @@ export class AgentRuntime {
 	readonly goals: GoalController;
 	private readonly sandboxCommands: SandboxCommand;
 	private readonly processCommands: ProcessCommands;
+	private readonly pythonCommands: PythonCommands;
 	private readonly processScope = new DetachedProcessScope();
 	private readonly turns: TurnOrchestrator;
 	private readonly lifecycle: RuntimeLifecycle;
+	private readonly work: RuntimeWork;
 
 	private cwd: string;
 	private readonly toolRouter: ToolRouter;
-	private readonly kernelManager = createKernelManager();
+	private readonly kernelManager: SessionKernels;
 	private baseSystemPrompt = "";
 	private get _defaultTools(): Tool[] {
 		return this.toolRouter.getDefaultTools();
@@ -181,8 +181,6 @@ export class AgentRuntime {
 	}
 	private readonly legroom: LegroomGateway;
 
-	private readonly todoTracker: TodoTracker;
-
 	#ttsrSubscribed = false;
 
 	private readonly memoriam: MemoriamGateway;
@@ -193,9 +191,7 @@ export class AgentRuntime {
 	private get repositoryMap(): RepositoryMap | undefined {
 		return this.runtimeCtx.repositoryMap;
 	}
-	// Track previous phases to detect completion transitions for TUI animations.
-	#lastPhases: TaskPhase[] = [];
-	private readonly unsubscribeTodos: () => void;
+	private readonly tasks: RuntimeTasks;
 	readonly compactionSettings?: AgentBridgeOptions["compaction"];
 
 	// ── EoH (Evolution of Heuristics) ─────────────────────────────────
@@ -214,7 +210,7 @@ export class AgentRuntime {
 		this.events = new RuntimeEventBus({
 			historyCapacity: opts.eventStream?.historyCapacity,
 		});
-		this.compactionSettings = opts.compaction;
+		this.compactionSettings = { ...opts.compaction };
 		this.cwd = opts.cwd || process.cwd();
 		this.processCommands = new ProcessCommands(this.cwd);
 		this.identity = new ConversationIdentity(
@@ -226,6 +222,8 @@ export class AgentRuntime {
 				events: () => this.events,
 			},
 		);
+		this.kernelManager = new SessionKernels({ cwd: this.cwd }, this.sessionId);
+		this.pythonCommands = new PythonCommands(this.kernelManager);
 		this.projectTrusted = opts.projectTrusted === true;
 		this.configPath = opts.configPath ?? null;
 		configurePluginRuntimeEnv(buildPluginRuntimeEnv(opts));
@@ -253,6 +251,36 @@ export class AgentRuntime {
 		const extraTools = opts.extraTools?.length
 			? [...opts.extraTools]
 			: undefined;
+		this.tasks = new RuntimeTasks(
+			{
+				getActiveToolNames: () => this.config?.tools?.map(t => t.name) ?? [],
+				getMutatingToolNames: () =>
+					this.config?.tools
+						?.filter(t =>
+							["bash", "edit", "write", "ast_edit"].includes(t.name ?? ""),
+						)
+						.map(t => t.name ?? "") ?? [],
+				getCurrentPromptText: () => {
+					const msgs = this.session?.messages ?? [];
+					const userMsg = [...msgs].reverse().find(m => m.role === "user");
+					return typeof userMsg?.content === "string"
+						? userMsg.content
+						: undefined;
+				},
+				isFirstTurn: () => {
+					const msgs = this.session?.messages ?? [];
+					return (
+						msgs.filter(m => m.role === "user" || m.role === "assistant")
+							.length <= 1
+					);
+				},
+				isPlanMode: () => false,
+				modelSupportsToolChoice: () => true,
+				steer: text => this.sessions.queues.steer(text),
+			},
+			event => this.emit(event),
+		);
+
 		this.toolRouter = new ToolRouter({
 			cwd: this.cwd,
 			sessionId: this.sessionId,
@@ -264,9 +292,11 @@ export class AgentRuntime {
 			fffgrepEnabled: opts.fffgrepEnabled,
 			autoStartMcp: false,
 			kernelManager: this.kernelManager,
+			completionConfig: () => this.config,
 			emit: event => this.emit(event),
 			xdevEnabled: opts.xdevEnabled,
 			todoEnabled: opts.todoEnabled,
+			taskStore: this.tasks.store,
 			memoriam: this.memoriam,
 			onToolAdded: _tool => {
 				if (!this.config) return;
@@ -352,34 +382,6 @@ export class AgentRuntime {
 		});
 		this.toolRouter.registerResourceHandler(this.rules.protocol);
 
-		// ── TodoTracker (phased todo enforcement) ──────────────────────────
-		this.todoTracker = new TodoTracker({
-			getActiveToolNames: () => this.config?.tools?.map(t => t.name) ?? [],
-			getMutatingToolNames: () =>
-				this.config?.tools
-					?.filter(t =>
-						["bash", "edit", "write", "ast_edit"].includes(t.name ?? ""),
-					)
-					.map(t => t.name ?? "") ?? [],
-			getCurrentPromptText: () => {
-				const msgs = this.session?.messages ?? [];
-				const userMsg = [...msgs].reverse().find(m => m.role === "user");
-				return typeof userMsg?.content === "string"
-					? userMsg.content
-					: undefined;
-			},
-			isFirstTurn: () => {
-				const msgs = this.session?.messages ?? [];
-				return (
-					msgs.filter(m => m.role === "user" || m.role === "assistant")
-						.length <= 1
-				);
-			},
-			isPlanMode: () => false,
-			modelSupportsToolChoice: () => true,
-			steer: text => this.sessions.queues.steer(text),
-		});
-
 		this.config = createAgentConfig({
 			bridge: opts,
 			cwd: this.cwd,
@@ -390,9 +392,7 @@ export class AgentRuntime {
 			webSearch,
 			permissions: this.interactions.permissions,
 			hooks: this.rules.createHooks(
-				createTodoHooks(
-					this.todoTracker,
-					event => this.emit(event),
+				this.tasks.createHooks(
 					this.buildMemoriamHooks(
 						this.buildLegroomHooks(
 							createPostEditDiagnosticHooks(
@@ -430,6 +430,7 @@ export class AgentRuntime {
 					this.activity.setContext(tokens);
 				},
 				compaction: this.compactionSettings,
+				taskLedger: this.tasks.ledger,
 				ensurePluginsStarted: source => this.plugins.ensureStarted(source),
 				// RuntimeRules handles matching through runtime events and hooks.
 				ttsrManager: null,
@@ -484,46 +485,6 @@ export class AgentRuntime {
 			() => this.config,
 			() => this.session,
 		);
-		this.unsubscribeTodos = onTodosChanged(() => {
-			// Detect completion transitions: tasks that were completed since last emit.
-			const completedTasks = new Map<string, string>(); // "phase\x00content" -> true
-			for (const last of this.#lastPhases) {
-				for (const t of last.tasks) {
-					if (t.status === "completed")
-						completedTasks.set(`${last.name}\x00${t.content}`, t.content);
-				}
-			}
-			const transitions: Array<{ phase: string; content: string }> = [];
-			const currentPhases = getTasks();
-			for (const phase of currentPhases) {
-				for (const t of phase.tasks) {
-					const key = `${phase.name}\x00${t.content}`;
-					const prevContent = completedTasks.get(key);
-					if (prevContent && prevContent !== t.content) continue; // already tracked
-					if (t.status === "completed" && !completedTasks.has(key)) {
-						transitions.push({ phase: phase.name, content: t.content });
-					}
-					completedTasks.set(key, t.content);
-				}
-			}
-			this.#lastPhases = currentPhases;
-			this.emit({
-				type: "todos",
-				phases: currentPhases.map(phase => ({
-					name: phase.name,
-					tasks: phase.tasks.map(t => ({
-						content: t.content,
-						status: t.status as
-							| "pending"
-							| "in_progress"
-							| "completed"
-							| "abandoned",
-						blocker: t.blocker,
-					})),
-				})),
-				completedTasks: transitions,
-			});
-		});
 
 		// Create agent coordinator for reasoner, EoH, and subagents
 		this.agentCoordinator = new AgentCoordinator(
@@ -562,6 +523,7 @@ export class AgentRuntime {
 			setReasoner: id => this.agentCoordinator?.setReasonerId(id),
 			emit: event => this.emit(event),
 			postEditDiagnostics: postEditDiagnosticsEnabled,
+			compaction: this.compactionSettings,
 		});
 		this.plugins = new PluginLifecycle({
 			config: () => this.config,
@@ -630,6 +592,26 @@ export class AgentRuntime {
 			emit: event => this.emit(event),
 		});
 
+		this.work = new RuntimeWork(
+			[
+				this.turns,
+				this.sandboxCommands,
+				this.processCommands,
+				this.pythonCommands,
+				this.agentCoordinator,
+				{
+					isActive: () => this.goals.isRunning(),
+					closeAdmission: () => this.goals.closeAdmission(),
+					cancel: () => {
+						this.goals.pause("Interrupted. Use /goal resume to continue.");
+						return this.goals.wait();
+					},
+				},
+				{ closeAdmission: () => this.rules.close() },
+			],
+			() => this.sessions.abort(),
+		);
+
 		this.lifecycle = new RuntimeLifecycle({
 			cancel: () => this.cancel(),
 			resetTurns: () => {
@@ -676,7 +658,7 @@ export class AgentRuntime {
 				() => this.goals.flush(),
 				() => this.kernelManager.stop(),
 			],
-			resetActivity: () => this.activity.resetContext(),
+			resetActivity: () => this.activity.reset(),
 			publishUsage: () => this.publishContextUsage(),
 			emitTurnEnd: turnId => {
 				this.ttsrCoordinator.incrementMessageCount();
@@ -912,7 +894,7 @@ export class AgentRuntime {
 	async getState(): Promise<Record<string, unknown>> {
 		// Status is a snapshot, not a synchronization barrier for external MCP
 		// transports. The manager UI provides explicit awaited refresh operations.
-		if (!this.toolRouter.isMcpLoaded() && !this.toolRouter.isMcpLoading()) {
+		if (!this.toolRouter.hasMcpLoadStarted()) {
 			void this.toolRouter.loadMcpToolsOnce().catch(error =>
 				this.events.reportError(error, {
 					component: "mcp",
@@ -982,30 +964,7 @@ export class AgentRuntime {
 	}
 
 	/** Return structured settings data for the overlay UI. */
-	getSettingsData(): {
-		model: string;
-		temperature: number;
-		maxTokens: number;
-		maxIterations: number;
-		thinkingLevel: string;
-		inferenceMode: string;
-		permissionMode: string;
-		executionProfile: string;
-		guardsEnabled: boolean;
-		proactiveCompactionEnabled: boolean;
-		postEditDiagnostics: boolean;
-		rtkProxyEnabled: boolean;
-		graphicianEnabled: boolean;
-		fffgrepEnabled: boolean;
-		legroomEnabled: boolean;
-		memoriamEnabled: boolean;
-		duplicateGuardEnabled: boolean;
-		failureGuardEnabled: boolean;
-		continuationEnabled: boolean;
-		autoRetryEnabled: boolean;
-		progressStopEnabled: boolean;
-		guardMode: "auto" | "on" | "off";
-	} {
+	getSettingsData(): RuntimeSettingsView {
 		return this.runtimeConfiguration.read();
 	}
 
@@ -1047,16 +1006,14 @@ export class AgentRuntime {
 		sessionId: string,
 		durableSession?: SessionStore,
 	): void {
-		if (
-			this.sandboxCommands.isActive() ||
-			this.processCommands.isActive() ||
-			this.turns.isActive() ||
-			this.agentCoordinator?.isActive()
-		)
+		if (this.work.isActive())
 			throw new Error(
 				"Interrupt active work before switching conversation sessions",
 			);
+		if (!sessionId.trim()) return;
+		this.kernelManager.use(sessionId);
 		this.goals.switchSession(sessionId);
+		if (sessionId !== this.sessionId) this.tasks.clear();
 		this.identity.use(sessionId, durableSession);
 	}
 
@@ -1074,27 +1031,20 @@ export class AgentRuntime {
 	}
 
 	reset(): void {
+		if (this.work.isActive())
+			throw new Error(
+				"Interrupt active work before resetting the conversation",
+			);
 		this.goals.pause("Conversation reset. Use /goal resume to continue.");
+		this.tasks.clear();
 		this.lifecycle.reset();
 	}
 
 	async cancel(): Promise<AbortResult | null> {
-		this.goals.pause("Interrupted. Use /goal resume to continue.");
 		// A turn blocked on an approval must unblock to abort cleanly.
 		this.denyPendingPermissions();
 		try {
-			const results = await Promise.allSettled([
-				this.turns.cancel(),
-				this.sessions.abort(),
-				this.agentCoordinator?.cancel(),
-				this.goals.wait(),
-				this.sandboxCommands.cancel(),
-				this.processCommands.cancel(),
-			]);
-			const failures = results.filter(result => result.status === "rejected");
-			if (failures.length) throw failures[0].reason;
-			const sessionResult = results[1];
-			return sessionResult.status === "fulfilled" ? sessionResult.value : null;
+			return await this.work.cancel();
 		} catch (error) {
 			const normalized =
 				error instanceof Error ? error : new Error(String(error));
@@ -1200,28 +1150,18 @@ export class AgentRuntime {
 		return this.extensions.executeCommand(name, args);
 	}
 
-	async stop(): Promise<void> {
-		this.rules.close();
-		this.goals.closeAdmission();
-		this.sandboxCommands.closeAdmission();
-		this.processCommands.closeAdmission();
-		this.turns.closeAdmission();
-		this.agentCoordinator?.closeAdmission();
-		try {
-			await this.lifecycle.stop();
-		} finally {
-			this.unsubscribeTodos();
-		}
+	stop(): Promise<void> {
+		return this.work.stop(async () => {
+			try {
+				await this.lifecycle.stop();
+			} finally {
+				this.tasks.close();
+			}
+		});
 	}
 
 	isActive(): boolean {
-		return (
-			this.goals.isRunning() ||
-			this.sandboxCommands.isActive() ||
-			this.processCommands.isActive() ||
-			this.turns.isActive() ||
-			(this.agentCoordinator?.isActive() ?? false)
-		);
+		return this.work.isActive();
 	}
 
 	/** Terminal core outcome, available before shutdown drops the session. */
@@ -1268,7 +1208,12 @@ export class AgentRuntime {
 	private measureContextTokens(): number {
 		const messages = this.getMessages();
 		const toolDefinitions = this.getTools().toToolDefinitions();
-		return estimateChatPayloadTokensHeuristic(messages, toolDefinitions);
+		return measureInspectionTokens({
+			messages,
+			systemPrompt: this.config.systemPrompt || "",
+			memoryContext: "",
+			toolDefinitions,
+		});
 	}
 
 	private publishContextUsage(): void {
@@ -1385,15 +1330,11 @@ export class AgentRuntime {
 		output: string;
 		error?: string;
 	}> {
-		const result = await this.kernelManager.eval({ language: "python", code });
-		return {
-			output: result.output,
-			error: result.error,
-		};
+		return this.pythonCommands.execute(code);
 	}
 }
 
 export {
 	getProjectRulesDirs,
 	getSkillsDirs,
-} from "./support/resource-directories.ts";
+} from "./resources/resource-directories.ts";

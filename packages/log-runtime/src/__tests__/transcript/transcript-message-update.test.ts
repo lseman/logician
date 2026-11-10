@@ -2,6 +2,31 @@ import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { Transcript } from "../../transcript/transcript.ts";
 
+void test("transcript observers isolate synchronous and asynchronous failures", async () => {
+	const transcript = new Transcript();
+	const seen: number[] = [];
+	const stopAsync = transcript.onChange(async () => {
+		await Promise.resolve();
+		throw new Error("expected asynchronous transcript observer failure");
+	});
+	transcript.onChange(() => {
+		throw new Error("expected synchronous transcript observer failure");
+	});
+	const stopHealthy = transcript.onChange(() => {
+		seen.push(transcript.getTurns().length);
+	});
+	transcript.addTurn("first");
+	assert.deepEqual(seen, [1]);
+	stopAsync();
+	transcript.addTurn("second");
+	assert.deepEqual(seen, [1, 2]);
+	stopHealthy();
+	transcript.addTurn("third");
+	await Bun.sleep(0);
+	assert.deepEqual(seen, [1, 2]);
+	assert.equal(transcript.getTurns().length, 3);
+});
+
 void test("events that do not change transcript state do not notify listeners", () => {
 	const transcript = new Transcript();
 	let notifications = 0;

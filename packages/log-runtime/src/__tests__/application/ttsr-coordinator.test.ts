@@ -8,7 +8,7 @@ import {
 	type TtsrSettings,
 } from "@logician/log-core";
 import type { RuntimeEvent } from "@logician/log-core/events";
-import { TtsrCoordinator } from "../../application/ttsr-coordinator.ts";
+import { TtsrCoordinator } from "../../application/rules/ttsr-coordinator.ts";
 
 function harness(
 	settings: Partial<TtsrSettings> = {},
