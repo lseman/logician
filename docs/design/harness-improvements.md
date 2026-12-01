@@ -1,5 +1,147 @@
 # Harness improvements
 
+## Sustained mixed runtime and input observations
+
+The 2026-11-10 follow-up ran 600 verified Minimal-profile turns through a
+scripted loopback HTTP provider in 316.309 seconds: 1,200 requests, 60 foreground
+2 MiB captures, 75 persistent-shell captures of about 1 MiB, 200 background jobs,
+15 direct-process cancellations, and two disk-history restores. Every tool and
+recovery assertion passed. Restored evidence reached the provider, and manual
+compaction saved tokens at both restores. Optional integrations remain disabled
+as recorded in the report; this is not live-model task quality evidence.
+
+| Observation | Measured result |
+| --- | --- |
+| Runtime event-loop delay | p95 0.60 ms; maximum 60.38 ms |
+| Direct-process cancellation | 15 checks; p95/maximum 2.63 ms |
+| Parent-process descriptors | 17–21 sampled during work; 14 after shutdown |
+| Completed-task retention | Maximum 64 records; 8 metadata evictions across three runtime instances |
+| Sampled runtime-reported JS heap | 10.9–39.0 MiB; middle/last block medians 31.0/30.0 MiB |
+| Sampled RSS | 132.9–188.6 MiB; block medians 160.6 → 169.0 → 175.7 MiB |
+| Workload files | 198.8 MiB, including 195.0 MiB of verified retained large output |
+
+The JS heap cycled and descriptors did not show a growing trend, but RSS did
+not demonstrate a clear plateau. A separate post-shutdown forced-GC diagnostic
+is labeled in the report and is not part of the workload's normal-GC samples.
+RSS retention remains a profiling target; these observations do not prove leak
+freedom, a process-wide memory bound, or multi-hour stability. Disk growth here
+is largely intentional retention rather than evidence of a leak.
+
+Separately, 200 HTTP goal-recovery checks passed in 35.26 seconds: 100 orderly
+interruptions/restores and 100 SIGKILL/fresh-process restores. These repeat the
+canonical-evidence assertions; they are not a long-duration goal quality run.
+A real Unix PTY drove the TUI's InputBar, render scheduling, layout, and frame
+writes at 120×40 cells using 20 warmup and 100 measured keys per transcript
+size, with 20 ms between keys. Input-to-render-write acknowledgement p95 was
+1.65/1.43/1.42 ms at 0/600/2,500 synthetic turns. This excludes terminal-emulator
+painting and uses synthetic transcript content rather than a full application
+session. The separate synchronous input/layout benchmark also completed.
+
+The existing Node/tsx keystroke command failed while importing the Bun-native
+binding. Its package command and shebang now use Bun, and the canonical command
+was rerun successfully. Those are the only source-manifest differences after
+the main soak; runtime source files stayed unchanged. The measurement recorded
+matching start/end scoped fingerprints across 914 inputs. Native binaries and
+external dependency contents remain outside that fingerprint's coverage.
+
+The first 40-turn pilot verified all turns but failed its manual-compaction
+coverage requirement; the final 60-turn pilot passed with token reduction,
+restoration, and cancellation. Both logs are preserved. The extended benchmark
+now accepts a `mixed` workload argument and records memory, disk, descriptors,
+turn/tool/cancellation latency, and separately labeled shutdown/GC observations.
+Goal workers now keep temporary files inside their test-owned directory.
+
+Artifacts are under `/home/seman/.cache/logician-validation`:
+`sustained-resource-summary.json`, `sustained-resource-observations.png`,
+`logician-harness-soak-vdfX3J/soak-report.json`,
+`resource-pty-results/pty-input-report.json`, and
+`resource-goal-recovery-100.log`. Full CI passes with 2,193 Bun plus 71 EoH tests
+(2,264 total), zero failures. CI log: `sustained-resource-validation-ci.log`.
+
+## Account for aggregate runtime resources
+
+The follow-up audit adds admission and retention budgets around the output
+limits below. Background registries admit at most 16 live or launching tasks
+per runtime and keep 64 completed records. Pending launches reserve capacity
+before bash starts; closed processes retain their admission slot until their
+capture and log streams settle. Only completed records are evicted, and their
+files remain intact. Task registries now follow the runtime's process scope,
+preventing cross-runtime inspection through manage_task. Log directories use
+unique names, task metadata is bounded, and stdin queues reject writes above
+1 MiB. The list result includes resource counters and completed-record evictions.
+
+Persistent shell pools admit 16 sessions per runtime, with a process-wide cap
+of 64 shells. Background task admission has a separate process-wide cap of 64.
+Existing shells remain usable at capacity; shell execution stays busy until
+output persistence settles. Admission rejects extra work before launching it.
+
+Process-owned capture files share reservations for 256 MiB and 4,096 files,
+including background log copies, with a 64 MiB limit per file. Retention fails
+explicitly at capacity. A successful artifact transfer updates the backing
+path and removes the temporary duplicate before releasing its reservation.
+Preserved paths remain charged; arbitrary external deletion does not
+automatically reclaim process reservations. Historical temp files from earlier
+processes are outside this process-lifetime budget.
+
+Workspace artifact persistence accounts for existing files across sessions,
+including temporary files left by interrupted writes. The default budget is
+512 MiB and 4,096 filesystem entries, including directories. Writes serialize
+admission and persistence within a process, with at most 16 pending writes and
+64 MiB of reserved payloads. Copies read no more than their admitted source size,
+failed writes remove their temporary files, and named local writes share the
+same workspace policy. Existing artifacts are never deleted to make room;
+quota failures preserve the command's capture and report the retention error.
+This is application accounting, not an OS quota: concurrent other processes or
+external writers can change workspace usage outside its admission lock.
+
+Ordinary file reads now use a bounded binary reader with an 8 MiB limit,
+including files that grow during reading. Oversized reads fail before edit
+snapshots are recorded. Regression checks cover concurrent session writes,
+restored usage, queue overload, failed-copy cleanup, byte/file reservations,
+task finalization, runtime isolation, history eviction, shell admission,
+stdin limits, and capture fallback. These limits do not bound conversation
+archives, all caches, arbitrary host-tool effects, or total process RSS.
+Full CI passes with 2,193 Bun tests plus 71 EoH tests (2,264 total), including
+types, lint/formatting, dependency/cycle checks, and documentation source paths.
+Log: `/home/seman/.cache/logician-validation/aggregate-resource-limits-final-ci.log`.
+
+## Bound command output retention and artifact retrieval
+
+The 2026-11-10 runtime-limit audit closed full-output reloads during bash
+completion and background status inspection. Minimization now admits at most
+1 MiB of input; larger captures bypass it. Truncated captures are copied into
+artifact storage without decoding them into the JavaScript heap. Failed
+original retention leaves the original output intact instead of replacing it
+with a minimized result whose source is lost.
+
+OutputAccumulator validates positive integer limits, decodes oversized incoming
+chunks in 64 KiB slices, and caps pending disk writes at 1 MiB. Foreground,
+background, sandbox, direct-command, and persistent-shell capture pause their
+stdout/stderr sources while capture sinks drain. Background capture coordinates
+both its log stream and accumulator before resuming. Unpausable overload and
+disk errors fail capture explicitly rather than allowing unbounded queues or
+unhandled stream errors. Background tasks close spill streams on completion and
+expose retention errors; status uses bounded previews and full-stream counters
+instead of loading logs or retaining a second newline-unbounded line buffer.
+
+Numeric local artifact reads now enforce their 8 MiB selection limit before
+materializing content. Raw reads share that limit; line selections scan skipped
+data in 64 KiB chunks, honor cancellation, and reject oversized selections.
+Inclusive line ranges no longer include an extra line. Named local resources
+also use bounded reads, including when the file grows after its initial stat.
+
+Regression checks cover fast 4 MiB foreground/background/persistent output,
+continued shell usability, capture overload and early disk failures, intact
+artifact copies, UTF-8 boundaries, newline-dense input, skipped 2 MiB lines,
+and full/raw/selected reads of artifacts larger than 8 MiB. An additional real
+bash check retained exactly 16,777,216 bytes with a 51,338-byte result preview.
+Full CI passes with 2,178 Bun tests plus 71 EoH tests (2,249 total), including
+types, formatting, lint, dependency/cycle checks, and documentation source paths.
+The local log is `/home/seman/.cache/logician-validation/runtime-limits-backpressure-ci.log`.
+These are per-capture bounds, not a process-wide memory bound or storage quota:
+aggregate task/session counts, retained artifacts, ordinary filesystem/tool
+reads, and longer-duration memory behavior require separate accounting.
+
 ## Share observer failure isolation with transcript notifications
 
 Transcript change notifications now use core's shared notifyObserver helper.

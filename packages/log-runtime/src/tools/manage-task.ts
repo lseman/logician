@@ -5,7 +5,7 @@
 import type { Tool, ToolResult } from "@logician/log-core";
 import {
 	type BackgroundTaskRegistry,
-	defaultTaskManager,
+	getBackgroundTaskRegistry,
 } from "../utilities/background-task-registry.ts";
 
 const manageTaskSchema = {
@@ -44,7 +44,7 @@ export interface ManageTaskArgs {
 }
 
 export function createManageTaskTool(
-	taskManager: BackgroundTaskRegistry = defaultTaskManager,
+	taskManager?: BackgroundTaskRegistry,
 ): Tool {
 	return {
 		name: "manage_task",
@@ -60,15 +60,17 @@ export function createManageTaskTool(
 		],
 		parameters: manageTaskSchema,
 		execute: async (args): Promise<string | ToolResult> => {
+			const manager = taskManager ?? getBackgroundTaskRegistry();
 			const parsed = args as unknown as ManageTaskArgs;
 			const { action, taskId, input, maxLines = 50 } = parsed;
 
 			if (action === "list") {
-				const tasks = taskManager.listTasks();
+				const tasks = manager.listTasks();
+				const resources = manager.getResourceUsage();
 				if (tasks.length === 0) {
 					return {
 						content: "No background tasks currently registered.",
-						details: { tasks: [] },
+						details: { tasks: [], resources },
 					};
 				}
 
@@ -86,8 +88,8 @@ export function createManageTaskTool(
 					.join("\n\n");
 
 				return {
-					content: `Background tasks (${tasks.length}):\n\n${formatted}`,
-					details: { tasks },
+					content: `Background tasks (${tasks.length}):\n\n${formatted}${resources.evictedCompletedTasks ? `\n\n${resources.evictedCompletedTasks} older completed task records were evicted; their log files are preserved.` : ""}`,
+					details: { tasks, resources },
 				};
 			}
 
@@ -99,7 +101,7 @@ export function createManageTaskTool(
 					};
 				}
 
-				const status = taskManager.getTaskStatus(taskId, maxLines);
+				const status = manager.getTaskStatus(taskId, maxLines);
 				if (!status) {
 					return {
 						content: `Error: Task "${taskId}" was not found.`,
@@ -120,7 +122,7 @@ export function createManageTaskTool(
 					: "\n\n(no output recorded yet)";
 
 				return {
-					content: `Task: ${status.id}\nCommand: ${status.command}\nStatus: ${status.status.toUpperCase()}\nPID: ${status.pid ?? "unknown"}\nDuration: ${durSec}s${exitStr}\nLog file: ${status.logFilePath}${outputBlock}`,
+					content: `Task: ${status.id}\nCommand: ${status.command}\nStatus: ${status.status.toUpperCase()}\nPID: ${status.pid ?? "unknown"}\nDuration: ${durSec}s${exitStr}\nLog file: ${status.logFilePath}${status.outputError ? `\nOutput retention failed: ${status.outputError}` : ""}${outputBlock}`,
 					details: status,
 				};
 			}
@@ -139,7 +141,7 @@ export function createManageTaskTool(
 					};
 				}
 
-				const res = taskManager.sendInput(taskId, input);
+				const res = manager.sendInput(taskId, input);
 				return {
 					content: res.message,
 					isError: !res.success,
@@ -154,7 +156,7 @@ export function createManageTaskTool(
 					};
 				}
 
-				const res = taskManager.killTask(taskId);
+				const res = manager.killTask(taskId);
 				return {
 					content: res.message,
 					isError: !res.success,

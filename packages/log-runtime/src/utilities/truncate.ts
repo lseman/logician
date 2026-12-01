@@ -7,15 +7,23 @@
 
 import { randomBytes } from "node:crypto";
 import { createWriteStream, type WriteStream } from "node:fs";
-import { readFile, unlink } from "node:fs/promises";
+import { open, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Readable } from "node:stream";
 import { DEFAULT_TRUNCATION } from "@logician/log-core";
+import {
+	captureBudget,
+	MAX_CAPTURE_FILE_BYTES,
+	type ResourceBudget,
+} from "./resource-budget.ts";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
 export const DEFAULT_MAX_LINES = DEFAULT_TRUNCATION.maxLines;
 export const DEFAULT_MAX_BYTES = 50 * 1024; // 50KB
+export const MAX_FULL_TEXT_BYTES = 1024 * 1024;
+export const MAX_PENDING_CAPTURE_BYTES = 1024 * 1024;
 export const GREP_MAX_LINE_LENGTH = DEFAULT_TRUNCATION.grepLineMaxChars;
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -45,6 +53,8 @@ export interface OutputAccumulatorOptions {
 	maxLines?: number;
 	maxBytes?: number;
 	tempFilePrefix?: string;
+	budget?: ResourceBudget;
+	maxFileBytes?: number;
 }
 
 export interface OutputSnapshot {
@@ -284,10 +294,51 @@ export class OutputAccumulator {
 
 	private tempFilePath: string | undefined;
 	private tempFileStream: WriteStream | undefined;
+	private captureError: Error | undefined;
+	private readonly budget: ResourceBudget;
+	private readonly maxFileBytes: number;
+	private reservedBytes = 0;
+	private sources: Readable[] = [];
+	private blockedStreams = new Set<WriteStream>();
+
+	setSourceStreams(...sources: Array<Readable | null | undefined>): void {
+		this.sources = sources.filter(
+			(source): source is Readable => source != null,
+		);
+	}
+
+	/** Coordinate all capture sinks before resuming shared stdout/stderr. */
+	pauseSourcesUntilDrain(stream: WriteStream): void {
+		if (this.blockedStreams.has(stream)) return;
+		this.blockedStreams.add(stream);
+		for (const source of this.sources) source.pause();
+		const resume = () => {
+			stream.off("drain", resume);
+			stream.off("error", resume);
+			stream.off("close", resume);
+			this.blockedStreams.delete(stream);
+			if (!this.blockedStreams.size)
+				for (const source of this.sources) source.resume();
+		};
+		stream.once("drain", resume);
+		stream.once("error", resume);
+		stream.once("close", resume);
+	}
 
 	constructor(options: OutputAccumulatorOptions = {}) {
+		this.budget = options.budget ?? captureBudget;
+		this.maxFileBytes = options.maxFileBytes ?? MAX_CAPTURE_FILE_BYTES;
+		if (!Number.isSafeInteger(this.maxFileBytes) || this.maxFileBytes < 1)
+			throw new Error("Invalid capture file limit");
 		this.maxLines = options.maxLines ?? DEFAULT_MAX_LINES;
 		this.maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
+		if (
+			!Number.isSafeInteger(this.maxLines) ||
+			this.maxLines < 1 ||
+			!Number.isSafeInteger(this.maxBytes) ||
+			this.maxBytes < 1
+		)
+			throw new Error("Output limits must be positive safe integers");
 		this.maxRollingBytes = Math.max(this.maxBytes * 2, 1);
 		this.tempFilePrefix = options.tempFilePrefix ?? "logician-bash";
 	}
@@ -297,12 +348,19 @@ export class OutputAccumulator {
 			throw new Error("Cannot append to a finished output accumulator");
 		}
 		this.totalRawBytes += data.length;
-		this.appendDecodedText(this.decoder.decode(data, { stream: true }));
+		// Decode in bounded slices even when a caller supplies a giant chunk.
+		for (let offset = 0; offset < data.length; offset += 64 * 1024) {
+			this.appendDecodedText(
+				this.decoder.decode(data.subarray(offset, offset + 64 * 1024), {
+					stream: true,
+				}),
+			);
+		}
 		if (this.tempFileStream || this.shouldUseTempFile()) {
 			this.ensureTempFile();
-			this.tempFileStream?.write(data);
+			this.writeCapture(data);
 		} else if (data.length > 0) {
-			this.rawChunks.push(data);
+			this.rawChunks.push(Buffer.from(data));
 		}
 	}
 
@@ -346,6 +404,7 @@ export class OutputAccumulator {
 	}
 
 	async closeTempFile(): Promise<void> {
+		if (this.captureError) throw this.captureError;
 		if (!this.tempFileStream) return;
 		const stream = this.tempFileStream;
 		this.tempFileStream = undefined;
@@ -369,16 +428,38 @@ export class OutputAccumulator {
 
 	/**
 	 * The full captured text (decoded UTF-8), or undefined when nothing was
-	 * captured. Reads the temp file when the output outgrew the in-memory
-	 * bound. Call after finish().
+	 * captured or the input exceeds MAX_FULL_TEXT_BYTES. Large captures remain
+	 * available on disk. Call after finish() and closeTempFile().
 	 */
 	async getFullText(): Promise<string | undefined> {
+		if (this.captureError) return undefined;
+		if (this.totalRawBytes > MAX_FULL_TEXT_BYTES) return undefined;
 		if (this.totalRawBytes === 0 && this.totalDecodedBytes === 0) {
 			return this.tailText || undefined;
 		}
 		if (this.tempFilePath) {
-			const buffer = await readFile(this.tempFilePath).catch(() => null);
-			return buffer ? new TextDecoder().decode(buffer) : undefined;
+			const file = await open(this.tempFilePath, "r").catch(() => null);
+			if (!file) return undefined;
+			try {
+				if ((await file.stat()).size > MAX_FULL_TEXT_BYTES) return undefined;
+				// A bounded read also protects against a capture growing after stat.
+				const buffer = Buffer.alloc(MAX_FULL_TEXT_BYTES + 1);
+				let length = 0;
+				while (length < buffer.length) {
+					const { bytesRead } = await file.read(
+						buffer,
+						length,
+						buffer.length - length,
+					);
+					if (bytesRead === 0) break;
+					length += bytesRead;
+				}
+				return length > MAX_FULL_TEXT_BYTES
+					? undefined
+					: new TextDecoder().decode(buffer.subarray(0, length));
+			} finally {
+				await file.close();
+			}
 		}
 		return this.tailText || undefined;
 	}
@@ -397,7 +478,12 @@ export class OutputAccumulator {
 			stream.end();
 		}
 		if (this.tempFilePath) {
-			unlink(this.tempFilePath).catch(() => {});
+			const path = this.tempFilePath;
+			const bytes = this.reservedBytes;
+			void unlink(path)
+				.then(() => this.budget.release(bytes, 1))
+				.catch(() => {});
+			this.reservedBytes = 0;
 			this.tempFilePath = undefined;
 		}
 		const bytes = byteLength(text);
@@ -486,13 +572,71 @@ export class OutputAccumulator {
 	}
 
 	private ensureTempFile(): void {
-		if (this.tempFilePath) return;
+		if (this.tempFilePath || this.captureError) return;
+		try {
+			this.budget.reserve(0, 1);
+		} catch (error) {
+			this.captureError =
+				error instanceof Error ? error : new Error(String(error));
+			return;
+		}
 		this.tempFilePath = defaultTempFilePath(this.tempFilePrefix);
 		this.tempFileStream = createWriteStream(this.tempFilePath);
+		this.tempFileStream.on("error", error => {
+			this.captureError ??= error;
+		});
 		for (const chunk of this.rawChunks) {
-			this.tempFileStream.write(chunk);
+			this.writeCapture(chunk);
 		}
 		this.rawChunks = [];
+	}
+
+	private writeCapture(data: Buffer): void {
+		const stream = this.tempFileStream;
+		if (!stream || this.captureError) return;
+		if (stream.writableLength + data.length > MAX_PENDING_CAPTURE_BYTES) {
+			this.captureError = new Error(
+				`Output capture exceeded ${MAX_PENDING_CAPTURE_BYTES} pending bytes; full output is incomplete`,
+			);
+			stream.destroy();
+			return;
+		}
+		try {
+			if (data.length > this.maxFileBytes - this.reservedBytes)
+				throw new Error(
+					`Capture file quota exceeded (${this.maxFileBytes} bytes); full output is incomplete`,
+				);
+			this.budget.reserve(data.length);
+			this.reservedBytes += data.length;
+			if (!stream.write(data)) this.pauseSourcesUntilDrain(stream);
+		} catch (error) {
+			this.captureError =
+				error instanceof Error ? error : new Error(String(error));
+			stream.destroy();
+		}
+	}
+
+	/** Release storage only after a verified artifact copy replaces this path. */
+	async removeTempFile(
+		options: { allowIncomplete?: boolean } = {},
+	): Promise<void> {
+		const stream = this.tempFileStream;
+		try {
+			await this.closeTempFile();
+		} catch (error) {
+			if (!options.allowIncomplete) throw error;
+		}
+		if (stream && !stream.closed) {
+			stream.destroy();
+			await new Promise<void>(resolve => stream.once("close", resolve));
+		}
+		if (!this.tempFilePath) return;
+		await unlink(this.tempFilePath).catch((error: NodeJS.ErrnoException) => {
+			if (error.code !== "ENOENT") throw error;
+		});
+		this.budget.release(this.reservedBytes, 1);
+		this.reservedBytes = 0;
+		this.tempFilePath = undefined;
 	}
 }
 

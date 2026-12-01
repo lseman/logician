@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises";
 import type { MinimizeResult } from "@logician/log-natives";
 import { ArtifactRegistry } from "../../resources/artifact-manager.ts";
 import { minimizeBashOutput } from "../../utilities/minimize.ts";
@@ -52,17 +51,29 @@ export async function prepareBashOutput(
 			const originalArtifactId = await saveMinimizedOriginal(
 				minimized.originalText,
 			);
-			output.replaceContent(minimized.text);
-			minimizedNote = minimizedNoteText(minimized, originalArtifactId);
+			if (originalArtifactId) {
+				output.replaceContent(minimized.text);
+				minimizedNote = minimizedNoteText(minimized, originalArtifactId);
+			}
 		}
 	}
 	const snapshot = output.snapshot({ persistIfTruncated: true });
 
 	// Save truncated output to artifact if available
 	let artifactId: string | undefined;
+	let retentionError: string | undefined;
 	if (snapshot.fullOutputPath && snapshot.truncation.truncated) {
-		const id = await saveTruncatedOutput(snapshot.fullOutputPath);
-		artifactId = id ?? undefined;
+		const retention = await saveTruncatedOutput(snapshot.fullOutputPath);
+		artifactId = retention.id;
+		retentionError = retention.error;
+		if (artifactId) {
+			const retainedPath =
+				await ArtifactRegistry.instance().getPath(artifactId);
+			if (retainedPath) {
+				snapshot.fullOutputPath = retainedPath;
+				await output.removeTempFile().catch(() => {});
+			}
+		}
 	}
 	const { text, details } = formatOutput(
 		snapshot,
@@ -71,21 +82,26 @@ export async function prepareBashOutput(
 		output.getLastLineBytes(),
 		artifactId,
 	);
-	return { text, details, minimizedNote };
+	return {
+		text: retentionError
+			? `${text}\n\n[Artifact retention failed: ${retentionError}]`
+			: text,
+		details: retentionError ? { ...details, retentionError } : details,
+		minimizedNote,
+	};
 }
 
 /** Save truncated output to artifact storage and return the artifact ID. */
 async function saveTruncatedOutput(
 	fullOutputPath: string,
-): Promise<string | null> {
+): Promise<{ id?: string; error?: string }> {
 	const registry = ArtifactRegistry.instance();
-	if (!registry.getManager()) return null;
+	const manager = registry.getManager();
+	if (!manager) return {};
 	try {
-		const content = await readFile(fullOutputPath, "utf-8").catch(() => null);
-		if (!content) return null;
-		return await registry.save(content, "bash");
-	} catch {
-		return null;
+		return { id: await manager.saveFile(fullOutputPath, "bash") };
+	} catch (error) {
+		return { error: String(error) };
 	}
 }
 

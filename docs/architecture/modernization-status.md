@@ -8,7 +8,7 @@ description: Implemented modernization work, evidence limits, and remaining veri
 Updated 2026-11-10. This page tracks the full organization, harness,
 responsiveness, sandbox, Auto, and `/goal` scope. The goal remains active.
 It is an index of recorded evidence, not a fresh verification of every historical
-claim. Latest full CI: **2,237 passing tests** (2,166 Bun and 71 EoH).
+claim. Latest full CI: **2,264 passing tests** (2,193 Bun and 71 EoH).
 
 Read the [runtime design decisions](./modernization.md) for architectural
 invariants, the [chronological evidence log](../design/harness-improvements.md)
@@ -20,6 +20,39 @@ between scripted reliability, runtime performance, and live task quality.
 
 The full modernization goal remains active. The evidence below covers implemented
 behavior; it does not establish live-model quality or universal performance.
+
+The runtime output audit bounds command previews, pending capture writes,
+minimization input, and local artifact selections. The follow-up adds aggregate
+capture and workspace-artifact budgets, bounded task history, task/shell
+admission, runtime-scoped task registries, and bounded ordinary file reads.
+Fast 4 MiB regressions and a 16 MiB real command preserve full output with
+bounded previews. Conversation archives and total process memory remain
+separate verification work. See the evidence log for contracts and limits.
+
+| Resource | Default limit | At capacity |
+| --- | --- | --- |
+| Background tasks | 16 per runtime, 64 per process, including pending launches/finalization | Reject new background admission |
+| Completed task records | 64 per runtime | Evict oldest completed metadata; preserve files |
+| Persistent shells | 16 per runtime, 64 per process | Reject new shell names; preserve existing sessions |
+| Process-owned captures and background logs | 256 MiB / 4,096 files; 64 MiB per file | Fail retention explicitly |
+| Workspace artifacts | 512 MiB / 4,096 filesystem entries across sessions | Reject new retention; preserve existing artifacts |
+| Pending artifact persistence | 16 writes / 64 MiB of payloads per process | Reject new writes |
+| Ordinary file reads | 8 MiB per read | Reject; direct callers to bounded bash inspection |
+
+Workspace accounting serializes writes within one process; it is not an OS
+quota against concurrent external writers. Capture reservations cover this
+process's generated files and are released after explicit removal or verified
+artifact transfer, not by polling for arbitrary external deletions.
+
+The latest sustained observation verified 600 mixed scripted turns in 316
+seconds, including 200 background jobs, 195 MiB of retained large output,
+15 direct-process cancellations, and two history restores. Cancellation p95
+was 2.63 ms; descriptors ranged from 17–21 and fell to 14 after shutdown.
+Late JS heap medians stayed near 30 MiB, while RSS block medians rose from
+160.6 to 175.7 MiB. RSS retention still needs profiling. Separately, 200 goal
+recovery checks passed, and real-PTY input-to-render-write p95 remained about
+1.42 ms with 2,500 synthetic transcript turns. These are bounded scripted
+observations, not leak proofs or live-model quality measurements.
 
 | Requested outcome | Current evidence | Remaining verification |
 | --- | --- | --- |

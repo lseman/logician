@@ -3,6 +3,40 @@
 Updated 2026-11-10 at the user's request to write a handoff and commit progress.
 The modernization goal remains **active and unfinished**.
 
+## Follow-up runtime limits
+
+The subsequent runtime-limit work adds bounded output capture/backpressure,
+streamed artifact retention and selection, process capture budgets, workspace
+artifact quotas across restored sessions, bounded background-task history,
+runtime-scoped task inspection, pending-launch/finalization admission, shell
+caps, stdin queue bounds, and an 8 MiB limit on ordinary file reads.
+Current contracts and defaults are in Modernization Status and the first two
+resource-limit entries of the evidence log. These supersede the earlier open aggregate
+task/artifact-output limits below. Conversation archives, all caches, historical
+temp files from earlier processes, concurrent external writers, and total RSS
+remain outside those bounded owners. Neither ecosystem submodule was changed.
+
+## Sustained follow-up observations
+
+The 600-turn mixed workload passed in 316.309 seconds with 1,200 scripted HTTP
+requests, 200 background jobs, 195 MiB of verified retained output, 15 process
+cancellations, and two disk-history restores. Task history stayed at 64 records;
+descriptors stayed between 17 and 21 and fell to 14 after shutdown. Cancellation
+p95 was 2.63 ms. Late JS heap medians were near 30 MiB, but RSS block medians rose
+160.6 → 169.0 → 175.7 MiB: profile RSS retention next rather than claim leak
+freedom. Workspace disk use of 198.8 MiB mostly reflects intentional output
+retention. Separate goal recovery: 200/200 checks (100 orderly, 100 SIGKILL).
+Real-PTY input-to-render-write p95 at 2,500 synthetic turns: 1.42 ms.
+
+Summary and chart: `/home/seman/.cache/logician-validation/sustained-resource-summary.json`
+and `sustained-resource-observations.png`. Main report:
+`logician-harness-soak-vdfX3J/soak-report.json` under the same validation directory.
+The main run's scoped source hashes match. Subsequent source changes only fix
+the keystroke benchmark's package command and shebang to use Bun, since Node/tsx
+cannot load the current native binding. Current full CI remains 2,193 Bun + 71
+EoH = 2,264 passing tests; log `sustained-resource-validation-ci.log`. Documentation
+source-path check now covers 76 references / 30 pages / 886 source files.
+
 ## Scope and starting points
 
 Improve the harness, organization, modularity, responsiveness, sandbox, Auto,
@@ -46,6 +80,13 @@ See individual evidence-log entries for exact contracts and limitations.
 
 ## Latest verified evidence
 
+- Follow-up aggregate resource limits: full `bun run ci` passes **2,193 Bun +
+  71 EoH = 2,264 tests**, with zero failures, including static, dependency/cycle,
+  and documentation gates. Source-path check: 76 references / 30 pages / 885
+  source files. Log:
+  `/home/seman/.cache/logician-validation/aggregate-resource-limits-final-ci.log`.
+  This is the latest runtime source validation; earlier smoke/recovery/soak
+  evidence below predates the runtime-limit changes.
 - Full `bun run ci`: **2,166 Bun + 71 EoH = 2,237 tests**, zero failures,
   including static, dependency/cycle, and documentation gates.
   Log: `/home/seman/.cache/logician-validation/settings-audit-ci.log`.

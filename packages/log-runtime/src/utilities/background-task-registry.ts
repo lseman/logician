@@ -3,17 +3,33 @@
 // status inspection, and lifecycle termination.
 
 import type { ChildProcess } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import {
 	createWriteStream,
 	existsSync,
 	mkdirSync,
-	readFileSync,
 	type WriteStream,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { finished } from "node:stream/promises";
+import {
+	type DetachedProcessScope,
+	getDetachedProcessScope,
+} from "./process-scope.ts";
+import {
+	backgroundSlotBudget,
+	captureBudget,
+	MAX_BACKGROUND_TASKS,
+	MAX_CAPTURE_FILE_BYTES,
+	MAX_COMPLETED_TASKS,
+} from "./resource-budget.ts";
 import { killProcessTree, untrackDetachedChildPid } from "./shell.ts";
-import { OutputAccumulator } from "./truncate.ts";
+import {
+	MAX_PENDING_CAPTURE_BYTES,
+	OutputAccumulator,
+	truncateTail,
+} from "./truncate.ts";
 
 export type TaskStatus =
 	| "running"
@@ -59,17 +75,34 @@ export interface TaskEntry {
 	logFilePath: string;
 	output: OutputAccumulator;
 	logStream?: WriteStream;
-	lines: string[];
-	lastLineEndsWithNewline: boolean;
+	outputError?: string;
+	retentionSettled?: boolean;
+	closePromise?: Promise<void>;
 }
 
 export class BackgroundTaskRegistry {
 	private tasks = new Map<string, TaskEntry>();
 	private taskCounter = 0;
 	private baseLogDir: string;
+	private readonly reservations = new Set<symbol>();
+	private evictedTasks = 0;
 
-	constructor(customLogDir?: string) {
-		this.baseLogDir = customLogDir ?? join(tmpdir(), "logician-tasks");
+	constructor(
+		customLogDir?: string,
+		private readonly limits = {
+			maxRunning: MAX_BACKGROUND_TASKS,
+			maxCompleted: MAX_COMPLETED_TASKS,
+		},
+	) {
+		if (
+			!Object.values(limits).every(
+				value => Number.isSafeInteger(value) && value > 0,
+			)
+		)
+			throw new Error("Invalid background task limits");
+		this.baseLogDir =
+			customLogDir ??
+			join(tmpdir(), `logician-tasks-${randomBytes(8).toString("hex")}`);
 		if (!existsSync(this.baseLogDir)) {
 			try {
 				mkdirSync(this.baseLogDir, { recursive: true });
@@ -85,6 +118,31 @@ export class BackgroundTaskRegistry {
 		return `task-${this.taskCounter}`;
 	}
 
+	reserveSlot(): symbol {
+		const running = [...this.tasks.values()].filter(
+			task =>
+				!task.retentionSettled ||
+				task.status === "running" ||
+				(task.child.exitCode === null && task.child.signalCode === null),
+		).length;
+		if (running + this.reservations.size >= this.limits.maxRunning)
+			throw new Error(
+				`Background task limit reached (${this.limits.maxRunning}); finish or kill a task first`,
+			);
+		const token = Symbol();
+		try {
+			backgroundSlotBudget.reserve(0, 1);
+		} catch {
+			throw new Error("Process background task limit reached (64)");
+		}
+		this.reservations.add(token);
+		return token;
+	}
+
+	releaseSlot(token: symbol): void {
+		if (this.reservations.delete(token)) backgroundSlotBudget.release(0, 1);
+	}
+
 	getLogPathForTask(taskId: string): string {
 		return join(this.baseLogDir, `${taskId}.log`);
 	}
@@ -97,25 +155,41 @@ export class BackgroundTaskRegistry {
 		output?: OutputAccumulator;
 		logFilePath?: string;
 		startTime?: number;
+		reservation?: symbol;
 	}): TaskEntry {
+		const reservation = options.reservation ?? this.reserveSlot();
+		if (!this.reservations.has(reservation))
+			throw new Error("Invalid background task reservation");
 		const id = options.id ?? this.createTaskId();
+		if (this.tasks.has(id) || id.length > 128) {
+			this.releaseSlot(reservation);
+			throw new Error("Background task ID is too long or already registered");
+		}
 		const logFilePath = options.logFilePath ?? this.getLogPathForTask(id);
 		const output =
 			options.output ?? new OutputAccumulator({ tempFilePrefix: `task-${id}` });
+		output.setSourceStreams(options.child.stdout, options.child.stderr);
 
 		let logStream: WriteStream | undefined;
+		let logBytes = 0;
+		let logError: string | undefined;
 		try {
+			captureBudget.reserve(0, 1);
 			logStream = createWriteStream(logFilePath, { flags: "a" });
-			logStream.on("error", () => {
-				// Prevent unhandled error event on logStream
+			logStream.on("error", error => {
+				entry.outputError = error.message;
+				if (entry.status === "completed") entry.status = "failed";
 			});
-		} catch {
-			// WriteStream creation failed, output still tracked via OutputAccumulator
+		} catch (error) {
+			logError = String(error);
 		}
 
 		const entry: TaskEntry = {
 			id,
-			command: options.command,
+			command:
+				options.command.length > 4096
+					? `${options.command.slice(0, 4096)} [truncated]`
+					: options.command,
 			cwd: options.cwd,
 			pid: options.child.pid,
 			child: options.child,
@@ -126,28 +200,22 @@ export class BackgroundTaskRegistry {
 			logFilePath,
 			output,
 			logStream,
-			lines: [],
-			lastLineEndsWithNewline: true,
+			outputError: logError,
 		};
 
 		this.tasks.set(id, entry);
+		this.reservations.delete(reservation);
+		let slotReleased = false;
+		const releaseActiveSlot = () => {
+			if (!slotReleased) {
+				slotReleased = true;
+				backgroundSlotBudget.release(0, 1);
+			}
+		};
 
-		// Pipe any new data to output accumulator, lines buffer, and logStream
+		// Keep previews in the bounded accumulator; never reload the full log.
 		const handleData = (data: Buffer | string) => {
 			const buf = typeof data === "string" ? Buffer.from(data) : data;
-			const text = typeof data === "string" ? data : data.toString("utf8");
-
-			const incomingLines = text.split("\n");
-			if (entry.lines.length > 0 && !entry.lastLineEndsWithNewline) {
-				entry.lines[entry.lines.length - 1] += incomingLines[0];
-				entry.lines.push(...incomingLines.slice(1));
-			} else {
-				entry.lines.push(...incomingLines);
-			}
-			entry.lastLineEndsWithNewline = text.endsWith("\n");
-			if (entry.lines.length > 1000) {
-				entry.lines = entry.lines.slice(-1000);
-			}
 
 			try {
 				entry.output.append(buf);
@@ -161,9 +229,26 @@ export class BackgroundTaskRegistry {
 				entry.logStream.writable
 			) {
 				try {
-					entry.logStream.write(buf);
-				} catch {
-					// Ignore write errors
+					if (buf.length > MAX_CAPTURE_FILE_BYTES - logBytes)
+						throw new Error(
+							"Background log file quota exceeded; log is incomplete",
+						);
+					if (
+						entry.logStream.writableLength + buf.length >
+						MAX_PENDING_CAPTURE_BYTES
+					) {
+						entry.outputError =
+							"Background log capture queue exceeded its limit; log is incomplete";
+						entry.logStream.destroy();
+						return;
+					}
+					captureBudget.reserve(buf.length);
+					logBytes += buf.length;
+					if (!entry.logStream.write(buf))
+						entry.output.pauseSourcesUntilDrain(entry.logStream);
+				} catch (error) {
+					entry.outputError = String(error);
+					entry.logStream.destroy();
 				}
 			}
 		};
@@ -176,7 +261,8 @@ export class BackgroundTaskRegistry {
 			entry.exitCode = code;
 			entry.signal = signal;
 			if (entry.status === "running") {
-				entry.status = code === 0 ? "completed" : "failed";
+				entry.status =
+					code === 0 && !entry.outputError ? "completed" : "failed";
 			}
 			if (entry.pid) {
 				untrackDetachedChildPid(entry.pid);
@@ -184,7 +270,7 @@ export class BackgroundTaskRegistry {
 			if (entry.logStream) {
 				entry.logStream.end();
 			}
-			entry.output.finish();
+			void this.closeOutput(entry).finally(releaseActiveSlot);
 		});
 
 		options.child.on("error", () => {
@@ -196,7 +282,7 @@ export class BackgroundTaskRegistry {
 			if (entry.logStream) {
 				entry.logStream.end();
 			}
-			entry.output.finish();
+			void this.closeOutput(entry).finally(releaseActiveSlot);
 		});
 
 		return entry;
@@ -226,6 +312,17 @@ export class BackgroundTaskRegistry {
 		});
 	}
 
+	getResourceUsage() {
+		return {
+			retainedTasks: this.tasks.size,
+			pendingLaunches: this.reservations.size,
+			evictedCompletedTasks: this.evictedTasks,
+			...this.limits,
+			processTaskSlots: backgroundSlotBudget.usage,
+			captureStorage: captureBudget.usage,
+		};
+	}
+
 	getTaskStatus(id: string, maxLines = 50): BackgroundTaskStatusDetails | null {
 		const entry = this.tasks.get(id);
 		if (!entry) return null;
@@ -233,36 +330,14 @@ export class BackgroundTaskRegistry {
 		const now = Date.now();
 		const durationMs = (entry.endTime ?? now) - entry.startTime;
 
-		let recentOutput = "";
-		let totalLines = 0;
-		let totalBytes = 0;
-
-		if (existsSync(entry.logFilePath)) {
-			try {
-				const content = readFileSync(entry.logFilePath, "utf8");
-				if (content.length > 0) {
-					totalBytes = Buffer.byteLength(content, "utf8");
-					const lines = content.split("\n");
-					totalLines = lines.length;
-					const sliced = lines.slice(-maxLines);
-					recentOutput = sliced.join("\n");
-				}
-			} catch {
-				// Ignore file read error
-			}
-		}
-
-		if (!recentOutput && entry.lines.length > 0) {
-			totalLines = entry.lines.length;
-			const sliced = entry.lines.slice(-maxLines);
-			recentOutput = sliced.join("\n");
-			totalBytes = Buffer.byteLength(recentOutput, "utf8");
-		} else if (!recentOutput) {
-			const snap = entry.output.snapshot();
-			recentOutput = snap.content;
-			totalLines = snap.truncation.totalLines;
-			totalBytes = snap.truncation.totalBytes;
-		}
+		const snap = entry.output.snapshot();
+		const lineLimit = Number.isFinite(maxLines)
+			? Math.min(2000, Math.max(1, Math.floor(maxLines)))
+			: 50;
+		const recentOutput = truncateTail(snap.content, {
+			maxLines: lineLimit,
+		}).content;
+		const { totalLines, totalBytes } = snap.truncation;
 
 		return {
 			id: entry.id,
@@ -279,6 +354,8 @@ export class BackgroundTaskRegistry {
 			recentOutput,
 			totalLines,
 			totalBytes,
+			outputError: entry.outputError,
+			truncated: snap.truncation.truncated || totalLines > lineLimit,
 		};
 	}
 
@@ -301,6 +378,15 @@ export class BackgroundTaskRegistry {
 		}
 
 		const data = input.endsWith("\n") ? input : `${input}\n`;
+		if (
+			entry.child.stdin.writableLength + Buffer.byteLength(data) >
+			MAX_PENDING_CAPTURE_BYTES
+		)
+			return {
+				success: false,
+				message:
+					"Task stdin queue limit reached (1 MiB); wait for input to drain",
+			};
 		entry.child.stdin.write(data);
 		return {
 			success: true,
@@ -349,9 +435,57 @@ export class BackgroundTaskRegistry {
 		if (entry.logStream) {
 			entry.logStream.end();
 		}
+		void this.closeOutput(entry);
+	}
+
+	private closeOutput(entry: TaskEntry): Promise<void> {
+		if (entry.closePromise) return entry.closePromise;
 		entry.output.finish();
+		entry.closePromise = (async () => {
+			const results = await Promise.allSettled([
+				entry.output.closeTempFile(),
+				entry.logStream
+					? finished(entry.logStream, { cleanup: true })
+					: Promise.resolve(),
+			]);
+			for (const result of results)
+				if (result.status === "rejected")
+					entry.outputError = String(result.reason);
+			if (entry.outputError && entry.status === "completed")
+				entry.status = "failed";
+			entry.retentionSettled = true;
+			this.pruneCompleted();
+		})();
+		return entry.closePromise;
+	}
+
+	private pruneCompleted(): void {
+		const completed = [...this.tasks.values()].filter(
+			task =>
+				task.retentionSettled &&
+				task.status !== "running" &&
+				(task.child.exitCode !== null || task.child.signalCode !== null),
+		);
+		for (const entry of completed.slice(
+			0,
+			Math.max(0, completed.length - this.limits.maxCompleted),
+		)) {
+			this.tasks.delete(entry.id);
+			this.evictedTasks++;
+		}
 	}
 }
 
 /** Global default BackgroundTaskRegistry instance. */
 export const defaultTaskManager = new BackgroundTaskRegistry();
+const scopedTasks = new WeakMap<DetachedProcessScope, BackgroundTaskRegistry>();
+export function getBackgroundTaskRegistry(): BackgroundTaskRegistry {
+	const scope = getDetachedProcessScope();
+	if (!scope) return defaultTaskManager;
+	let registry = scopedTasks.get(scope);
+	if (!registry) {
+		registry = new BackgroundTaskRegistry();
+		scopedTasks.set(scope, registry);
+	}
+	return registry;
+}

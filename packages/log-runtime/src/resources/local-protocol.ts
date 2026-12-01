@@ -12,6 +12,11 @@ import { atomicWriteFile } from "../utilities/atomic-write.ts";
 import { ensureInsideCwd } from "../utilities/path-utils.ts";
 import { formatSize } from "../utilities/truncate.ts";
 import { ArtifactRegistry } from "./artifact-manager";
+import {
+	DEFAULT_ARTIFACT_STORAGE_LIMITS,
+	withArtifactStorage,
+} from "./artifact-storage.ts";
+import { readBoundedTextFile } from "./bounded-text-file.ts";
 
 import type {
 	InternalResource,
@@ -66,7 +71,7 @@ function parseRange(
 	if (dashMatch) {
 		const [, start, end] = dashMatch;
 		const offset = Math.max(0, parseInt(start, 10) - 1);
-		const limit = parseInt(end, 10) - offset + 1;
+		const limit = parseInt(end, 10) - offset;
 		return { offset, limit };
 	}
 	const num = parseInt(selector, 10);
@@ -153,7 +158,13 @@ export class LocalProtocolHandler implements ProtocolHandler {
 						`${url.href} is ${formatSize(stat.size)}, exceeding the ${formatSize(LOCAL_TEXT_RESOURCE_MAX_BYTES)} limit for local:// text resources. Use bash tools to inspect it, or the backing path directly.`,
 					);
 				}
-				const buffer = await fs.readFile(resolved);
+				const content = await readBoundedTextFile(
+					resolved,
+					LOCAL_TEXT_RESOURCE_MAX_BYTES,
+					undefined,
+					context?.signal,
+				);
+				const buffer = Buffer.from(content, "utf8");
 				if (buffer.subarray(0, LOCAL_TEXT_SNIFF_BYTES).includes(0)) {
 					throw new Error(
 						`${url.href} appears to be a binary file (${formatSize(stat.size)}). Use bash tools (file, xxd, strings) to inspect it.`,
@@ -161,7 +172,7 @@ export class LocalProtocolHandler implements ProtocolHandler {
 				}
 				return {
 					url: url.href,
-					content: buffer.toString("utf-8"),
+					content,
 					contentType: detectContentType(resolved),
 					size: stat.size,
 					sourcePath: resolved,
@@ -187,7 +198,7 @@ export class LocalProtocolHandler implements ProtocolHandler {
 		context?: WriteContext,
 	): Promise<void> {
 		const cwd = context?.cwd ?? process.cwd();
-		const { resolved } = this.#resolveTargetPath(
+		const { resolved, artifactDir } = this.#resolveTargetPath(
 			url,
 			cwd,
 			context?.allowedPaths,
@@ -204,8 +215,15 @@ export class LocalProtocolHandler implements ProtocolHandler {
 			throw new Error(`Cannot write: ${url.href} is a directory`);
 		}
 
-		await fs.mkdir(path.dirname(resolved), { recursive: true });
-		await atomicWriteFile(resolved, content);
+		await withArtifactStorage(
+			artifactDir,
+			DEFAULT_ARTIFACT_STORAGE_LIMITS,
+			Buffer.byteLength(content, "utf8"),
+			() => atomicWriteFile(resolved, content),
+			async () => {
+				await fs.mkdir(path.dirname(resolved), { recursive: true });
+			},
+		);
 	}
 
 	async complete(
@@ -255,8 +273,8 @@ export class LocalProtocolHandler implements ProtocolHandler {
 			};
 		}
 
-		const content = await registry.read(id);
-		if (content === null) {
+		const sourcePath = await registry.getPath(id);
+		if (sourcePath === null) {
 			const available = await registry.listIds();
 			const hint =
 				available.length > 0
@@ -265,11 +283,12 @@ export class LocalProtocolHandler implements ProtocolHandler {
 			throw new Error(`Unknown artifact: ${id}${hint}`);
 		}
 
-		if (content.length > MAX_ARTIFACT_BYTES) {
-			throw new Error(
-				`local://${id} exceeds ${MAX_ARTIFACT_BYTES / 1024 / 1024} MiB limit; use \`read\` with line selectors or the backing path for large files`,
-			);
-		}
+		const content = await readBoundedTextFile(
+			sourcePath,
+			MAX_ARTIFACT_BYTES,
+			undefined,
+			context?.signal,
+		);
 
 		return {
 			url: url.href,
@@ -286,17 +305,19 @@ export class LocalProtocolHandler implements ProtocolHandler {
 		context?: ResolveContext,
 	): Promise<InternalResource> {
 		const registry = ArtifactRegistry.instance();
-		const content = await registry.read(id);
-		if (content === null) {
+		const sourcePath = await registry.getPath(id);
+		if (sourcePath === null) {
 			throw new Error(`Unknown artifact: ${id}`);
 		}
 
 		const range = parseRange(selector);
 		if (range) {
-			const lines = content.split("\n");
-			const offset = range.offset ?? 0;
-			const limit = range.limit ?? lines.length;
-			const slice = lines.slice(offset, offset + limit).join("\n");
+			const slice = await readBoundedTextFile(
+				sourcePath,
+				MAX_ARTIFACT_BYTES,
+				range,
+				context?.signal,
+			);
 			return {
 				url: url.href,
 				content: slice,
@@ -307,6 +328,12 @@ export class LocalProtocolHandler implements ProtocolHandler {
 
 		// 'raw' — return verbatim
 		if (selector === "raw") {
+			const content = await readBoundedTextFile(
+				sourcePath,
+				MAX_ARTIFACT_BYTES,
+				undefined,
+				context?.signal,
+			);
 			return {
 				url: url.href,
 				content,

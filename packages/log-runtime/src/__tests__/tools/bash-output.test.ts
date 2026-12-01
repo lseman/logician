@@ -6,7 +6,119 @@ import path from "node:path";
 import { ArtifactRegistry } from "../../resources/artifact-manager.ts";
 import { prepareBashOutput } from "../../tools/bash/output.ts";
 import { bash } from "../../tools/bash.ts";
-import { OutputAccumulator } from "../../utilities/truncate.ts";
+import {
+	MAX_FULL_TEXT_BYTES,
+	MAX_PENDING_CAPTURE_BYTES,
+	OutputAccumulator,
+} from "../../utilities/truncate.ts";
+
+test("output accumulator rejects limits that disable its memory bound", () => {
+	for (const invalid of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+		expect(() => new OutputAccumulator({ maxBytes: invalid })).toThrow();
+		expect(() => new OutputAccumulator({ maxLines: invalid })).toThrow();
+	}
+});
+
+test("fast multi-megabyte commands drain to disk without overflowing capture queues", async () => {
+	ArtifactRegistry.resetForTests();
+	const result = await bash.execute(
+		{ command: "head -c 4194304 /dev/zero" },
+		{ cwd: process.cwd() },
+	);
+	if (typeof result === "string") throw new Error("Expected tool result");
+	const capture = result.details?.fullOutputPath;
+	try {
+		expect(result.isError).toBe(false);
+		expect(result.details?.status).toBe("completed");
+		expect(Buffer.byteLength(result.content)).toBeLessThan(52 * 1024);
+		if (typeof capture !== "string") throw new Error("Expected full capture");
+		expect(readFileSync(capture).length).toBe(4194304);
+	} finally {
+		if (typeof capture === "string") rmSync(capture, { force: true });
+	}
+});
+
+test("capture errors arriving before close are reported without an unhandled event", async () => {
+	const output = new OutputAccumulator({
+		maxBytes: 1,
+		tempFilePrefix: "missing-directory/capture",
+	});
+	output.append(Buffer.from("capture"));
+	output.finish();
+	await new Promise(resolve => setTimeout(resolve, 20));
+	await expect(output.closeTempFile()).rejects.toThrow();
+});
+
+test("large captures bypass full-text loading and are copied intact to artifacts", async () => {
+	const root = mkdtempSync(path.join(tmpdir(), "logician-large-capture-"));
+	const output = new OutputAccumulator({ maxBytes: 8 });
+	ArtifactRegistry.resetForTests();
+	ArtifactRegistry.instance().init({ cwd: root, sessionId: "bounded" });
+	let capture: string | undefined;
+	try {
+		output.append(Buffer.from("first\nlast\n"));
+		output.finish();
+		await output.closeTempFile();
+		capture = output.snapshot().fullOutputPath;
+		if (!capture) throw new Error("Expected capture");
+		// Also exercises the file-size guard independently of capture accounting.
+		const original = "x".repeat(MAX_FULL_TEXT_BYTES + 1);
+		writeFileSync(capture, original);
+		expect(await output.getFullText()).toBeUndefined();
+		const result = await prepareBashOutput(output, "printf fixture", 0, null);
+		expect(result.text).toContain("local://0");
+		const artifact = await ArtifactRegistry.instance().getPath("0");
+		if (!artifact) throw new Error("Expected artifact");
+		expect(readFileSync(artifact, "utf8")).toBe(original);
+	} finally {
+		if (capture) rmSync(capture, { force: true });
+		ArtifactRegistry.resetForTests();
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("capture queue overflow fails explicitly while retaining a bounded preview", async () => {
+	const output = new OutputAccumulator({ maxBytes: 16 });
+	output.append(Buffer.alloc(MAX_PENDING_CAPTURE_BYTES + 1, 120));
+	output.finish();
+	const capture = output.snapshot().fullOutputPath;
+	try {
+		await expect(output.closeTempFile()).rejects.toThrow(
+			"full output is incomplete",
+		);
+		expect(output.snapshot().truncation.outputBytes).toBeLessThanOrEqual(16);
+		expect(await output.getFullText()).toBeUndefined();
+	} finally {
+		// Wait for createWriteStream's asynchronous open/destroy to finish.
+		await new Promise(resolve => setTimeout(resolve, 20));
+		if (capture) rmSync(capture, { force: true });
+	}
+});
+
+test("artifact quota exhaustion reports the limit and preserves the captured output", async () => {
+	const root = mkdtempSync(path.join(tmpdir(), "logician-artifact-limit-"));
+	const output = new OutputAccumulator({ maxLines: 1 });
+	ArtifactRegistry.resetForTests();
+	ArtifactRegistry.instance().init({
+		cwd: root,
+		sessionId: "quota",
+		limits: { maxBytes: 8, maxFiles: 10 },
+	});
+	try {
+		output.append(Buffer.from("first\nsecond\nlast\n"));
+		output.finish();
+		const result = await prepareBashOutput(output, "printf fixture", 0, null);
+		expect(result.text).toContain("Artifact retention failed");
+		expect(result.details?.retentionError).toContain("quota");
+		const capture = result.details?.fullOutputPath;
+		if (!capture) throw new Error("Expected capture fallback");
+		expect(readFileSync(capture, "utf8")).toBe("first\nsecond\nlast\n");
+	} finally {
+		await output.removeTempFile();
+		ArtifactRegistry.resetForTests();
+		rmSync(root, { recursive: true, force: true });
+	}
+});
 
 test("bash returns a failed tool result when asynchronous output preparation rejects", () => {
 	const bashPath = path.resolve(import.meta.dirname, "../../tools/bash.ts");

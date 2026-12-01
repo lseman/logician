@@ -1,5 +1,6 @@
 import * as fs from "node:fs";
 import type { ToolContext } from "@logician/log-core";
+import { readBoundedFile } from "../../resources/bounded-text-file.ts";
 import { extractInternalUrlScheme } from "../../resources/parse.ts";
 import type { InternalUrlRouter } from "../../resources/router.ts";
 import type { InternalResource } from "../../resources/types.ts";
@@ -194,7 +195,7 @@ export async function readResource(
 	}
 	if (!stat.isFile())
 		throw new Error(`Path is not a regular file: ${resolved}`);
-	const buffer = await fs.promises.readFile(resolved, { signal: ctx.signal });
+	const buffer = await readBoundedFile(resolved, 8 * 1024 * 1024, ctx.signal);
 	ctx.signal?.throwIfAborted();
 	const observed = await fs.promises.stat(resolved);
 	if (

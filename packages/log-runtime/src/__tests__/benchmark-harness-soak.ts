@@ -13,6 +13,11 @@ import {
 	captureSoakProvenance,
 	fingerprintSources,
 } from "./support/soak-provenance.ts";
+import {
+	diskUsage,
+	latencySummary,
+	SoakResources,
+} from "./support/soak-resources.ts";
 
 const worker = process.argv[2] === "--worker";
 const options = worker ? process.argv.slice(3) : process.argv.slice(2);
@@ -23,6 +28,7 @@ if (!directory) throw new Error("Missing soak directory");
 const turns = Number(options[0] ?? 120);
 const delayMs = Number(options[1] ?? 250);
 const maintenanceEvery = Number(options[2] ?? 0);
+const workload = options[3] ?? "baseline";
 if (
 	!Number.isSafeInteger(turns) ||
 	turns < 2 ||
@@ -32,13 +38,15 @@ if (
 	delayMs > 10000 ||
 	!Number.isSafeInteger(maintenanceEvery) ||
 	maintenanceEvery < 0 ||
-	maintenanceEvery > turns
+	maintenanceEvery > turns ||
+	!["baseline", "mixed"].includes(workload)
 )
 	throw new Error(
-		"Usage: benchmark-harness-soak.ts [turns:2..1000] [provider-delay-ms:0..10000] [compact-and-restore-every:0..turns]",
+		"Usage: benchmark-harness-soak.ts [turns:2..1000] [provider-delay-ms:0..10000] [compact-and-restore-every:0..turns] [baseline|mixed]",
 	);
 
 if (!worker) {
+	await mkdir(path.join(directory, "scratch"), { recursive: true });
 	const child = Bun.spawn(
 		[
 			process.execPath,
@@ -49,6 +57,7 @@ if (!worker) {
 			String(turns),
 			String(delayMs),
 			String(maintenanceEvery),
+			workload,
 		],
 		{
 			cwd: directory,
@@ -60,6 +69,7 @@ if (!worker) {
 				LOGICIAN_HOOKS: "0",
 				LOGICIAN_TRUST: "never",
 				LOGICIAN_PERSIST_CONFIG: "0",
+				TMPDIR: path.join(directory, "scratch"),
 			},
 			stdin: "ignore",
 			stdout: "inherit",
@@ -98,6 +108,9 @@ if (!worker) {
 		providerVerified: boolean;
 	}> = [];
 	let pendingRecovery: (typeof recoveries)[number] | undefined;
+	const resources =
+		workload === "mixed" ? new SoakResources(directory) : undefined;
+	const turnLatencies: number[] = [];
 	const completed = new Set<number>();
 	const samples: Array<{
 		step: number;
@@ -105,6 +118,11 @@ if (!worker) {
 		heapUsed: number;
 		external: number;
 		fileDescriptors: number | null;
+		elapsedMs: number;
+		historyMessages: number;
+		historyCharacters: number;
+		disk: { bytes: number; files: number };
+		resources: ReturnType<SoakResources["snapshot"]> | null;
 	}> = [];
 	async function descriptors() {
 		try {
@@ -243,6 +261,7 @@ if (!worker) {
 				execute: async args => {
 					if (args.step !== step || completed.has(step))
 						throw new Error("Duplicate or incorrect tool step");
+					await resources?.exercise(step);
 					const evidence = Array.from({ length: 128 }, (_, index) =>
 						createHash("sha256").update(`${step}:${index}`).digest("hex"),
 					).join("");
@@ -265,30 +284,40 @@ if (!worker) {
 	};
 	let runtime = createRuntime();
 	const lag: number[] = [];
+	let observedTicks = 0;
+	let maxLag = 0;
 	let lastTick = performance.now();
 	const ticker = setInterval(() => {
 		const now = performance.now();
-		if (lag.length < 10000) lag.push(Math.max(0, now - lastTick - 20));
+		const delay = Math.max(0, now - lastTick - 20);
+		maxLag = Math.max(maxLag, delay);
+		observedTicks++;
+		if (lag.length < 100000) lag.push(delay);
 		lastTick = now;
 	}, 20);
 	const startedAt = new Date().toISOString();
 	const start = performance.now();
 	let failure: string | undefined;
+	let stopDurationMs = 0;
 	try {
 		await runtime.init();
 		console.log(
 			`Soak started: ${turns} turns, ${delayMs} ms scripted provider delay; artifacts ${directory}`,
 		);
 		for (step = 1; step <= turns; step++) {
+			const turnStarted = performance.now();
 			await runtime.sendMessage(
 				`Perform harness soak step ${step}. Use soak_step exactly once and verify its result.`,
 			);
+			turnLatencies.push(performance.now() - turnStarted);
 			if (
 				!completed.has(step) ||
 				runtime.getRunOutcome()?.status !== "completed" ||
 				runtime.isActive()
 			)
 				throw new Error(`Invalid terminal state at step ${step}`);
+			if (resources && step % 40 === 0)
+				await resources.cancelProcess(runtime, step);
 			if (
 				maintenanceEvery > 0 &&
 				step % maintenanceEvery === 0 &&
@@ -333,6 +362,11 @@ if (!worker) {
 					heapUsed: memory.heapUsed,
 					external: memory.external,
 					fileDescriptors: await descriptors(),
+					elapsedMs: performance.now() - start,
+					historyMessages: runtime.getMessages().length,
+					historyCharacters: JSON.stringify(runtime.getMessages()).length,
+					disk: await diskUsage(directory),
+					resources: resources?.snapshot() ?? null,
 				});
 				console.log(
 					`Verified ${step}/${turns}; heap ${(memory.heapUsed / 1048576).toFixed(1)} MiB; requests ${requests}`,
@@ -343,9 +377,30 @@ if (!worker) {
 		failure = error instanceof Error ? error.message : String(error);
 	} finally {
 		clearInterval(ticker);
+		const stopStarted = performance.now();
 		await runtime.stop();
+		resources?.close();
 		server.stop(true);
+		stopDurationMs = performance.now() - stopStarted;
 	}
+	const quiescence = [];
+	for (const waitMs of [0, 250, 750]) {
+		if (waitMs) await Bun.sleep(waitMs);
+		quiescence.push({
+			elapsedMs: performance.now() - start,
+			...process.memoryUsage(),
+			fileDescriptors: await descriptors(),
+			forcedGc: false,
+		});
+	}
+	Bun.gc(true);
+	await Bun.sleep(50);
+	quiescence.push({
+		elapsedMs: performance.now() - start,
+		...process.memoryUsage(),
+		fileDescriptors: await descriptors(),
+		forcedGc: true,
+	});
 	const records = (await readFile(journal, "utf8").catch(() => ""))
 		.trim()
 		.split("\n")
@@ -398,9 +453,12 @@ if (!worker) {
 		},
 		startedAt,
 		durationMs,
+		stopDurationMs,
+		quiescence,
 		turns,
 		delayMs,
 		maintenanceEvery,
+		workload,
 		recoveries,
 		requests,
 		verifiedSteps: completed.size,
@@ -408,8 +466,12 @@ if (!worker) {
 		maxRequestCharacters,
 		eventLoopLagMs: {
 			p95: sortedLag[Math.floor(sortedLag.length * 0.95)] ?? 0,
-			max: sortedLag.at(-1) ?? 0,
+			max: maxLag,
+			observedTicks,
+			sampledTicks: lag.length,
 		},
+		turnLatencyMs: latencySummary(turnLatencies),
+		resourceWorkload: resources?.report() ?? null,
 		samples,
 		finalFileDescriptors: await descriptors(),
 		passed: !failure,

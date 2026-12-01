@@ -1,11 +1,48 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BackgroundTaskRegistry } from "../../utilities/background-task-registry.ts";
 import { getShellConfig } from "../../utilities/shell.ts";
+
+void test("background status bounds newline-free output without reloading the log", async () => {
+	const logDir = mkdtempSync(join(tmpdir(), "logician-task-bounds-"));
+	const manager = new BackgroundTaskRegistry(logDir);
+	const child = spawn(
+		process.execPath,
+		["-e", "process.stdout.write('x'.repeat(4194304) + 'TAIL')"],
+		{
+			stdio: ["pipe", "pipe", "pipe"],
+		},
+	);
+	const entry = manager.registerTask({
+		command: "fixture",
+		cwd: logDir,
+		child,
+	});
+	await new Promise<void>(resolve => child.once("close", () => resolve()));
+	await entry.output.closeTempFile();
+	try {
+		// Status uses stream accounting and a bounded preview, even when the
+		// on-disk log changes independently or grows arbitrarily large.
+		writeFileSync(entry.logFilePath, "unrelated".repeat(200000));
+		const status = manager.getTaskStatus(entry.id, Number.POSITIVE_INFINITY);
+		assert.ok(status);
+		assert.equal(status.totalBytes, 4194308);
+		assert.equal(status.outputError, undefined);
+		assert.equal(status.status, "completed");
+		assert.equal(status.totalLines, 1);
+		assert.equal(status.truncated, true);
+		assert.ok(Buffer.byteLength(status.recentOutput) <= 50 * 1024);
+		assert.ok(status.recentOutput.endsWith("TAIL"));
+	} finally {
+		const capture = entry.output.snapshot().fullOutputPath;
+		if (capture) rmSync(capture, { force: true });
+		rmSync(logDir, { recursive: true, force: true });
+	}
+});
 
 void test("BackgroundTaskRegistry registers, tracks, lists and gets status of a background task", async () => {
 	const logDir = mkdtempSync(join(tmpdir(), "logician-task-mgr-"));

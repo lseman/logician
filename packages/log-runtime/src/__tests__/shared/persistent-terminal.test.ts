@@ -5,6 +5,31 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TerminalPool } from "../../utilities/terminal-pool.ts";
 
+void test("persistent output applies backpressure and leaves the shell usable", async () => {
+	const { statSync, rmSync } = await import("node:fs");
+	const manager = new TerminalPool();
+	let artifact: string | undefined;
+	try {
+		const result = await manager.execute(
+			"backpressure",
+			"head -c 4194304 /dev/zero",
+			{ timeout: 5 },
+		);
+		assert.equal(result.status, "completed");
+		artifact = result.details?.fullOutputPath as string;
+		assert.ok(artifact);
+		assert.equal(statSync(artifact).size, 4194304);
+		assert.ok(result.content.length < 52 * 1024);
+		const next = await manager.execute("backpressure", "printf ready", {
+			timeout: 2,
+		});
+		assert.equal(next.content, "ready");
+	} finally {
+		manager.closeAll();
+		if (artifact) rmSync(artifact, { force: true });
+	}
+}, 10000);
+
 void test("TerminalPool preserves environment variables across calls", async () => {
 	const cwd = mkdtempSync(join(tmpdir(), "logician-term-env-"));
 	const manager = new TerminalPool();

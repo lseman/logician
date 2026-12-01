@@ -1,4 +1,4 @@
-#!/usr/bin/env tsx
+#!/usr/bin/env bun
 
 // ── Keystroke Latency vs. Transcript Size Benchmark ────────────────────────
 // Reproduces the reported symptom: once a lot of text has accumulated in the
@@ -26,7 +26,7 @@
 // would indicate re-walking/re-diffing a bigger tree, not more work that's
 // intrinsically necessary.
 //
-// Run:  npx tsx packages/log-tui/src/__tests__/benchmark-keystroke.ts [--json]
+// Run:  bun run bench:keystroke [--json]
 // Output: table (or JSON) of p50/p95/p99 keystroke latency per transcript size.
 
 import { cpus } from "node:os";

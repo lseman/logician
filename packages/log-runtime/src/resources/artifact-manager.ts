@@ -10,8 +10,16 @@
 //   const id = await reg.save(content, toolType);
 //   // → local://0 is now readable
 
+import { createReadStream, createWriteStream } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { pipeline } from "node:stream/promises";
+import {
+	type ArtifactStorageLimits,
+	DEFAULT_ARTIFACT_STORAGE_LIMITS,
+	withArtifactStorage,
+} from "./artifact-storage.ts";
+import { readBoundedTextFile } from "./bounded-text-file.ts";
 
 // ── ArtifactManager ──────────────────────────────────────────────────────────
 
@@ -32,16 +40,20 @@ async function writeArtifact(
 ): Promise<number> {
 	const tmpFile = `${filePath}.tmp.${process.pid}.${Date.now()}`;
 	const contentBytes = Buffer.byteLength(content, "utf-8");
-	await fs.writeFile(tmpFile, content, "utf-8");
-	const stat = await fs.stat(tmpFile);
-	if (stat.size !== contentBytes) {
+	try {
+		await fs.writeFile(tmpFile, content, "utf-8");
+		const stat = await fs.stat(tmpFile);
+		if (stat.size !== contentBytes) {
+			await fs.unlink(tmpFile).catch(() => {});
+			throw new Error(
+				`Artifact write mismatch: expected ${contentBytes} bytes, got ${stat.size}`,
+			);
+		}
+		await fs.rename(tmpFile, filePath);
+		return contentBytes;
+	} finally {
 		await fs.unlink(tmpFile).catch(() => {});
-		throw new Error(
-			`Artifact write mismatch: expected ${contentBytes} bytes, got ${stat.size}`,
-		);
 	}
-	await fs.rename(tmpFile, filePath);
-	return contentBytes;
 }
 
 export class ArtifactManager {
@@ -50,8 +62,20 @@ export class ArtifactManager {
 	#dirCreated = false;
 	#initPromise: Promise<void> | null = null;
 
-	constructor(dir: string) {
+	constructor(
+		dir: string,
+		private readonly limits: ArtifactStorageLimits = DEFAULT_ARTIFACT_STORAGE_LIMITS,
+		private readonly storageRoot = dir,
+	) {
 		this.#dir = dir;
+		this.limits = { ...limits };
+		// Validate limits before accepting any writes.
+		if (
+			![limits.maxBytes, limits.maxFiles].every(
+				value => Number.isSafeInteger(value) && value > 0,
+			)
+		)
+			throw new Error("Invalid artifact storage limits");
 	}
 
 	get dir(): string {
@@ -65,7 +89,12 @@ export class ArtifactManager {
 		}
 		// Memoize the first-use scan so it runs exactly once.
 		this.#initPromise ??= this.#scanExistingIds();
-		await this.#initPromise;
+		try {
+			await this.#initPromise;
+		} catch (error) {
+			this.#initPromise = null;
+			throw error;
+		}
 	}
 
 	async #scanExistingIds(): Promise<void> {
@@ -87,33 +116,77 @@ export class ArtifactManager {
 
 	async allocatePath(toolType: string): Promise<{ id: string; path: string }> {
 		await this.#ensureDir();
+		await this.#scanExistingIds();
 		const id = String(this.allocateId());
 		const filename = `${id}.${sanitizeToolType(toolType)}.log`;
 		return { id, path: path.join(this.#dir, filename) };
 	}
 
 	async save(content: string, toolType: string): Promise<string> {
-		const { id, path: filePath } = await this.allocatePath(toolType);
-		await writeArtifact(filePath, content);
-		return id;
+		return withArtifactStorage(
+			this.storageRoot,
+			this.limits,
+			Buffer.byteLength(content, "utf8"),
+			async () => {
+				const { id, path: filePath } = await this.allocatePath(toolType);
+				await writeArtifact(filePath, content);
+				return id;
+			},
+			() => this.#ensureDir(),
+		);
+	}
+
+	/** Retain a capture without loading its contents into the JS heap. */
+	async saveFile(sourcePath: string, toolType: string): Promise<string> {
+		const size = (await fs.stat(sourcePath)).size;
+		return withArtifactStorage(
+			this.storageRoot,
+			this.limits,
+			size,
+			async () => {
+				const { id, path: filePath } = await this.allocatePath(toolType);
+				const temporary = `${filePath}.tmp`;
+				try {
+					if (size === 0) await fs.writeFile(temporary, "");
+					else
+						await pipeline(
+							createReadStream(sourcePath, { start: 0, end: size - 1 }),
+							createWriteStream(temporary, { flags: "wx" }),
+						);
+					if ((await fs.stat(temporary)).size !== size)
+						throw new Error("Artifact source changed while copying");
+					await fs.rename(temporary, filePath);
+					return id;
+				} finally {
+					await fs.unlink(temporary).catch(() => {});
+				}
+			},
+			() => this.#ensureDir(),
+		);
 	}
 
 	async exists(id: string): Promise<boolean> {
-		const files = await this.listFiles();
-		return files.some(f => f.startsWith(`${id}.`));
+		return (await this.getPath(id)) !== null;
 	}
 
 	async listFiles(): Promise<string[]> {
 		try {
-			return await fs.readdir(this.#dir);
-		} catch {
-			return [];
+			const files: string[] = [];
+			for await (const entry of await fs.opendir(this.#dir)) {
+				if (files.length >= this.limits.maxFiles)
+					throw new Error("Artifact directory entry quota exceeded");
+				files.push(entry.name);
+			}
+			return files;
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+			throw error;
 		}
 	}
 
 	async getPath(id: string): Promise<string | null> {
 		const files = await this.listFiles();
-		const match = files.find(f => f.startsWith(`${id}.`));
+		const match = files.find(f => f.startsWith(`${id}.`) && f.endsWith(".log"));
 		return match ? path.join(this.#dir, match) : null;
 	}
 
@@ -122,7 +195,7 @@ export class ArtifactManager {
 		const filePath = await this.getPath(id);
 		if (!filePath) return null;
 		try {
-			return await fs.readFile(filePath, "utf-8");
+			return await readBoundedTextFile(filePath, 8 * 1024 * 1024);
 		} catch {
 			return null;
 		}
@@ -133,7 +206,7 @@ export class ArtifactManager {
 		const files = await this.listFiles();
 		const ids = new Set<string>();
 		for (const file of files) {
-			const match = file.match(/^(\d+)\./);
+			const match = file.match(/^(\d+)\..*\.log$/);
 			if (match) ids.add(match[1]);
 		}
 		return [...ids].sort((a, b) => parseInt(a, 10) - parseInt(b, 10));
@@ -145,6 +218,7 @@ export class ArtifactManager {
 export interface ArtifactRegistryDeps {
 	cwd: string;
 	sessionId: string;
+	limits?: ArtifactStorageLimits;
 }
 
 let _instance: ArtifactRegistry | null = null;
@@ -173,7 +247,11 @@ export class ArtifactRegistry {
 		this.#cwd = deps.cwd;
 		this.#sessionId = deps.sessionId;
 		const artifactDir = this.#resolveArtifactDir();
-		this.#manager = new ArtifactManager(artifactDir);
+		this.#manager = new ArtifactManager(
+			artifactDir,
+			deps.limits,
+			path.dirname(artifactDir),
+		);
 	}
 
 	/** Get the artifact manager (initialized). */

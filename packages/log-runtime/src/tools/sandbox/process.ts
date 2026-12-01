@@ -30,6 +30,7 @@ export function runChildAndCollect(
 	errorPrefix: string,
 ): Promise<ChildRunOutcome> {
 	const output = new OutputAccumulator({ tempFilePrefix });
+	output.setSourceStreams(child.stdout, child.stderr);
 	const update = makeUpdateThrottler();
 	if (child.pid && process.platform !== "win32")
 		trackDetachedChildPid(child.pid);

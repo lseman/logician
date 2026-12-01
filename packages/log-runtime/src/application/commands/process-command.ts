@@ -39,6 +39,7 @@ export function executeProcessCommand(
 			tempFilePrefix: "logician-user-command",
 		});
 		const update = makeUpdateThrottler();
+		output.setSourceStreams(child.stdout, child.stderr);
 		let settled = false;
 		const cleanup = () => {
 			options.signal?.removeEventListener("abort", abort);

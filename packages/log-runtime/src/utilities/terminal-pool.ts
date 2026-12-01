@@ -9,6 +9,10 @@ import {
 	getDetachedProcessScope,
 } from "./process-scope.ts";
 import {
+	MAX_PERSISTENT_TERMINALS,
+	terminalSlotBudget,
+} from "./resource-budget.ts";
+import {
 	getShellConfig,
 	getShellEnv,
 	killProcessTree,
@@ -43,12 +47,18 @@ export interface PersistentExecutionResult {
 
 export class TerminalPool {
 	private terminals = new Map<string, PersistentTerminalSession>();
+	constructor(private readonly maxTerminals = MAX_PERSISTENT_TERMINALS) {
+		if (!Number.isSafeInteger(maxTerminals) || maxTerminals < 1)
+			throw new Error("Invalid persistent terminal limit");
+	}
 
 	getTerminal(id = "default"): PersistentTerminalSession | undefined {
 		return this.terminals.get(id);
 	}
 
 	getOrCreate(id = "default", cwd?: string): PersistentTerminalSession {
+		if (id.length > 128)
+			throw new Error("Persistent terminal ID exceeds 128 characters");
 		const existing = this.terminals.get(id);
 		if (
 			existing &&
@@ -57,18 +67,41 @@ export class TerminalPool {
 		) {
 			return existing;
 		}
+		if (existing) this.terminals.delete(id);
+		if (this.terminals.size >= this.maxTerminals)
+			throw new Error(
+				`Persistent terminal limit reached (${this.maxTerminals}); close a terminal before creating another`,
+			);
 
 		const resolvedCwd = cwd || process.cwd();
 		const { shell } = getShellConfig();
 		const shellEnv = getShellEnv(resolvedCwd);
+		try {
+			terminalSlotBudget.reserve(0, 1);
+		} catch {
+			throw new Error("Process persistent terminal limit reached (64)");
+		}
+		let slotReleased = false;
+		const releaseSlot = () => {
+			if (!slotReleased) {
+				slotReleased = true;
+				terminalSlotBudget.release(0, 1);
+			}
+		};
 
 		// Launch shell with stdin/stdout/stderr pipes
-		const child = spawn(shell, ["--noprofile", "--norc", "-s"], {
-			cwd: resolvedCwd,
-			stdio: ["pipe", "pipe", "pipe"],
-			env: shellEnv,
-			detached: process.platform !== "win32",
-		});
+		let child: ChildProcess;
+		try {
+			child = spawn(shell, ["--noprofile", "--norc", "-s"], {
+				cwd: resolvedCwd,
+				stdio: ["pipe", "pipe", "pipe"],
+				env: shellEnv,
+				detached: process.platform !== "win32",
+			});
+		} catch (error) {
+			releaseSlot();
+			throw error;
+		}
 
 		if (child.pid && process.platform !== "win32") {
 			trackDetachedChildPid(child.pid);
@@ -87,11 +120,13 @@ export class TerminalPool {
 		};
 
 		child.on("close", () => {
+			releaseSlot();
 			if (child.pid) untrackDetachedChildPid(child.pid);
 			if (this.terminals.get(id) === session) this.terminals.delete(id);
 		});
 
 		child.on("error", () => {
+			releaseSlot();
 			if (child.pid) untrackDetachedChildPid(child.pid);
 			if (this.terminals.get(id) === session) this.terminals.delete(id);
 		});
@@ -119,7 +154,18 @@ export class TerminalPool {
 				terminalId: id,
 			};
 		}
-		const session = this.getOrCreate(id, options.cwd);
+		let session: PersistentTerminalSession;
+		try {
+			session = this.getOrCreate(id, options.cwd);
+		} catch (error) {
+			return {
+				content: String(error),
+				exitCode: null,
+				signal: null,
+				status: "failed",
+				terminalId: id,
+			};
+		}
 
 		if (session.busy) {
 			return {
@@ -140,6 +186,7 @@ export class TerminalPool {
 		const accumulator = new OutputAccumulator({
 			tempFilePrefix: `terminal-${execId}`,
 		});
+		accumulator.setSourceStreams(session.child.stdout, session.child.stderr);
 		const throttledUpdate = makeUpdateThrottler();
 
 		return new Promise<PersistentExecutionResult>(resolve => {
@@ -147,7 +194,6 @@ export class TerminalPool {
 			let timeoutHandle: NodeJS.Timeout | undefined;
 
 			const cleanup = () => {
-				session.busy = false;
 				if (timeoutHandle) clearTimeout(timeoutHandle);
 				session.child.stdout?.removeListener("data", onStdout);
 				session.child.stderr?.removeListener("data", onStderr);
@@ -164,6 +210,7 @@ export class TerminalPool {
 					accumulator.finish();
 					void accumulator.closeTempFile().then(
 						() => {
+							session.busy = false;
 							const snapshot = accumulator.snapshot({
 								persistIfTruncated: true,
 							});
@@ -184,12 +231,14 @@ export class TerminalPool {
 								},
 							});
 						},
-						error =>
+						error => {
+							session.busy = false;
 							resolve({
 								...result,
 								status: "failed",
 								content: `Failed to persist terminal output: ${String(error)}`,
-							}),
+							});
+						},
 					);
 				}
 			};

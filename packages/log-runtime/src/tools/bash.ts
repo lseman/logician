@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import { constants, access as fsAccess } from "node:fs/promises";
 
 import type { Tool, ToolResult } from "@logician/log-core";
-import { defaultTaskManager } from "../utilities/background-task-registry.ts";
+import { getBackgroundTaskRegistry } from "../utilities/background-task-registry.ts";
 import {
 	getShellConfig,
 	getShellEnv,
@@ -331,6 +331,20 @@ async function executeSingleCommand(
 	const timeoutSeconds = timeout;
 	const throttledUpdate = makeUpdateThrottler();
 	const startTime = Date.now();
+	const taskManager = getBackgroundTaskRegistry();
+	let taskReservation: symbol | undefined;
+	if (waitMsBeforeAsync !== undefined && waitMsBeforeAsync > 0) {
+		try {
+			taskReservation = taskManager.reserveSlot();
+		} catch (error) {
+			return {
+				content: String(error),
+				exitCode: null,
+				signal: null,
+				status: "failed",
+			};
+		}
+	}
 
 	return new Promise<CommandExecutionResult>(resolve => {
 		let settled = false;
@@ -346,6 +360,7 @@ async function executeSingleCommand(
 		) => {
 			if (!settled) {
 				settled = true;
+				if (taskReservation) taskManager.releaseSlot(taskReservation);
 				if (asyncTimer) clearTimeout(asyncTimer);
 				void Promise.resolve()
 					.then(fn)
@@ -367,6 +382,7 @@ async function executeSingleCommand(
 		});
 
 		// Track detached child for cleanup
+		output.setSourceStreams(child.stdout, child.stderr);
 		if (child.pid) {
 			if (process.platform !== "win32") {
 				trackDetachedChildPid(child.pid);
@@ -406,12 +422,13 @@ async function executeSingleCommand(
 					// Transfer stream ownership; the registry appends to this same accumulator.
 					child.stdout?.removeListener("data", handleData);
 					child.stderr?.removeListener("data", handleData);
-					const taskEntry = defaultTaskManager.registerTask({
+					const taskEntry = taskManager.registerTask({
 						command,
 						cwd,
 						child,
 						output,
 						startTime,
+						reservation: taskReservation,
 					});
 
 					settle(() => {
@@ -538,6 +555,8 @@ async function executeSingleCommand(
 				{ exitCode: code, signal },
 			);
 		});
+	}).finally(() => {
+		if (taskReservation) taskManager.releaseSlot(taskReservation);
 	});
 }
 

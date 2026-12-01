@@ -233,6 +233,7 @@ try {
 						env: {
 							PATH: process.env.PATH,
 							HOME: path.join(directory, "home"),
+							TMPDIR: directory,
 							TERM: "dumb",
 							LOGICIAN_MCP: "0",
 							LOGICIAN_HOOKS: "0",

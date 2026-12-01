@@ -203,6 +203,39 @@ test("local://<id>:5-8 and :raw work, verified against non-ASCII content (byte/l
 	ArtifactRegistry.resetForTests();
 });
 
+test("large numeric artifacts reject full/raw reads but allow bounded line ranges", async () => {
+	const cwd = temp();
+	ArtifactRegistry.resetForTests();
+	ArtifactRegistry.instance().init({ cwd, sessionId: "large" });
+	try {
+		const id = await ArtifactRegistry.instance().save(
+			`first\nsecond\n${"x".repeat(8 * 1024 * 1024 + 1)}`,
+			"tool",
+		);
+		const { urls } = tools();
+		urls.register(new LocalProtocolHandler());
+		await expect(urls.resolve(`local://${id}`)).rejects.toThrow("exceeds");
+		await expect(urls.resolve(`local://${id}:raw`)).rejects.toThrow("exceeds");
+		expect((await urls.resolve(`local://${id}:1-2`)).content).toBe(
+			"first\nsecond",
+		);
+		await expect(urls.resolve(`local://${id}:3`)).rejects.toThrow("exceeds");
+	} finally {
+		ArtifactRegistry.resetForTests();
+	}
+});
+
+test("ordinary file reads reject oversized input before recording edit snapshots", async () => {
+	const cwd = temp();
+	const file = path.join(cwd, "oversized.txt");
+	writeFileSync(file, "x".repeat(8 * 1024 * 1024 + 1));
+	const { read } = tools();
+	const output = result(await read.execute({ path: file }, { cwd }));
+	expect(output.isError).toBe(true);
+	expect(output.content).toContain("File exceeds");
+	expect(hasBeenRead(file)).toBe(false);
+});
+
 test("local://<id>:1-2,4-5 (comma-list) is not treated as a selector and falls through to full content", async () => {
 	const cwd = temp();
 	ArtifactRegistry.resetForTests();
