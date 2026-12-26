@@ -249,3 +249,34 @@ async def test_browsing_commands_and_inline_skills_in_the_app(tmp_path, monkeypa
             screens[0].app.exit()
             await running
             session.close()
+
+
+async def test_large_search_cancels_stale_results_and_releases_journals(tmp_path, monkeypatch):
+    import threading
+
+    for index in range(12):
+        saved(tmp_path, f"entry {index}")
+    started, release = threading.Event(), threading.Event()
+    original = Session.search_text
+
+    def delayed(*args):
+        if not started.is_set():
+            started.set()
+            release.wait(3)
+        return original(*args)
+
+    monkeypatch.setattr(Session, "search_text", staticmethod(delayed))
+    async with sidebar(tmp_path, None) as (screen, panel, pipe, _):
+        screen.open_sessions()
+        assert not started.is_set()
+        try:
+            pipe.send_text("entry")
+            await until(started.is_set)
+            pipe.send_text(" 11")
+            await until(lambda: len(panel.matches) == 1)
+            assert panel.selected["name"] == "entry 11"
+            assert all("search" not in item for item in panel.items)
+        finally:
+            release.set()
+        pipe.send_text("\x15")
+        await until(lambda: len(panel.matches) == 12)

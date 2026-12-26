@@ -1,5 +1,6 @@
 """The session sidebar: search, resume, rename, and a reversible trash view."""
 
+import asyncio
 import os
 from pathlib import Path
 
@@ -40,6 +41,8 @@ class SessionPanel:
         self._current, self._resume, self._closed = current, resume, closed
         self.is_open = self.trash = False
         self.items, self.matches = [], []
+        self._search_task = None
+        self._matched_term = ""
         self.index, self.shown = 0, PAGE
         self.editing = None
         self.notice = ""
@@ -68,13 +71,16 @@ class SessionPanel:
     def open(self, query=""):
         self.is_open, self.trash, self.editing = True, False, None
         self._load()
-        self._set_text(query)
-        self._filter()
+        if self.field.text == query:
+            self._filter()
+        else:
+            self._set_text(query)
 
     def close(self):
         if self.is_open:
             self.is_open, self.editing = False, None
-            self.items = self.matches = []  # Searchable journals can be large.
+            self._cancel_search()
+            self.items = self.matches = []
             self._closed()
 
     @property
@@ -86,18 +92,54 @@ class SessionPanel:
         return self.visible[self.index] if self.index < len(self.visible) else None
 
     def _load(self):
-        self.items = sorted(Session.catalog(self.state_dir, self.workspace, trash=self.trash, searchable=True),
+        self._matched_term = ""
+        self.items = sorted(Session.catalog(self.state_dir, self.workspace, trash=self.trash, previews=True),
                             key=lambda item: item["updated"], reverse=True)
 
     def _set_text(self, text):
         self.field.text = text
         self.field.buffer.cursor_position = len(text)
 
+    def _cancel_search(self):
+        if self._search_task is not None:
+            self._search_task.cancel()
+            self._search_task = None
+
+    def _matching(self, items, term):
+        return [item for item in items
+                if term in Session.search_text(self.state_dir, self.workspace, item["id"])]
+
+    async def _search(self, items, term):
+        # Debounce typing and bound outstanding work after cancellation to one batch.
+        await asyncio.sleep(0.05)
+        matches = []
+        for start in range(0, len(items), PAGE):
+            matches.extend(await asyncio.to_thread(self._matching, items[start:start + PAGE], term))
+        self.matches = matches
+        self._matched_term = term
+        self._search_task = None
+        self.index = min(self.index, max(0, len(self.visible) - 1))
+        get_app().invalidate()
+
     def _filter(self, _=None):
-        if self.editing is None:
-            term = self.field.text.strip().casefold()
-            self.matches = [item for item in self.items if term in item["search"]]
-            self.index, self.shown, self.notice = 0, PAGE, ""
+        if self.editing is not None:
+            return
+        self._cancel_search()
+        term = self.field.text.strip().casefold()
+        self.index, self.shown, self.notice = 0, PAGE, ""
+        if not term:
+            self._matched_term = ""
+            self.matches = self.items
+            return
+        # Extending a completed query can only narrow its results.
+        items = self.matches if self._matched_term and term.startswith(self._matched_term) else self.items
+        if len(self.items) <= PAGE or not get_app().is_running:
+            self.matches = self._matching(items, term)
+            self._matched_term = term
+            return
+        self.matches = []
+        self._matched_term = ""
+        self._search_task = get_app().create_background_task(self._search(items, term))
 
     def _current_id(self):
         session = self._current() if self._current else None
@@ -229,6 +271,8 @@ class SessionPanel:
         return None
 
     def rows(self):
+        if self._search_task is not None:
+            return [("class:status-muted", "  Searching sessions…")]
         if not self.matches:
             message = ("  No matching sessions" if self.items else "  Trash is empty" if self.trash
                        else "  No sessions yet\n\n  Your conversations will appear here.")

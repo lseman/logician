@@ -13,29 +13,8 @@ from uuid import uuid4
 
 from . import editable
 from .config import CONTEXT_MODES, validate_connection
-
-
-def _journal_rows(journal, *, repair=False):
-    """A newline commits a record. Only the locked writer can discard a torn tail."""
-    for line in journal:
-        if not line.endswith(b"\n"):
-            if repair:
-                journal.truncate(journal.tell() - len(line))
-            return
-        yield json.loads(line)
-
-
-def records(path, *, workspace=None):
-    """Read committed JSONL records, skipping unrelated journals after the header."""
-    with path.open("rb") as journal:
-        rows = _journal_rows(journal)
-        try:
-            header = next(rows)
-        except StopIteration:
-            return []
-        if workspace is not None and header.get("workspace") != str(workspace):
-            return []
-        return [header, *rows]
+from .journal import journal_rows, records
+from .session_index import catalog
 
 
 def _validate_snapshot(snapshot):
@@ -78,7 +57,7 @@ class Session:
             if self.path.with_suffix(".trash").exists() != trash:
                 raise ValueError("Session has moved. Check /sessions and its Trash view.")
             self._file.seek(0)
-            rows = _journal_rows(self._file, repair=True)
+            rows = journal_rows(self._file, repair=True)
             try:
                 header = next(rows)
             except StopIteration:
@@ -218,7 +197,7 @@ class Session:
         branch = Session(self.state_dir, self.workspace)
         try:
             with self.path.open("rb") as journal:
-                rows = _journal_rows(journal)
+                rows = journal_rows(journal)
                 next(rows)  # The branch already has its own session header.
                 for record in rows:
                     branch._apply(branch._write(record))
@@ -232,7 +211,7 @@ class Session:
 
     def history(self):
         with self.path.open("rb") as journal:
-            return [message for record in _journal_rows(journal)
+            return [message for record in journal_rows(journal)
                     for message in (record["messages"] if record["type"] == "messages"
                                     else record.get("introduced", []))]
 
@@ -309,32 +288,24 @@ class Session:
             marker.unlink()
 
     @staticmethod
-    def catalog(state_dir, workspace, *, trash=False, searchable=False):
-        for path in (state_dir / "sessions").glob("*.jsonl"):
-            try:
-                if path.with_suffix(".trash").exists() != trash:
-                    continue
-                saved = records(path, workspace=workspace)
-                if not saved:
-                    continue
-                name = next((r["name"] for r in reversed(saved) if "name" in r), path.stem)
-                activity = next((r["at"] for r in reversed(saved)
-                                 if r["type"] in {"messages", "context", "reset"}), "")
-                item = {"id": path.stem, "name": name, "updated": saved[-1].get("at", ""),
-                        "activity": activity}
-                if searchable:
-                    item["search"] = path.stem.casefold() + " " + json.dumps(
-                        saved, ensure_ascii=False).casefold()
-                    for record in reversed(saved):
-                        for msg in reversed(record.get("messages", record.get("introduced", []))):
-                            role = msg["role"]
-                            if role in {"user", "assistant"} and msg.get("content") and role not in item:
-                                item[role] = " ".join(str(msg["content"])[:800].split())
-                        if "user" in item and "assistant" in item:
-                            break
-                yield item
-            except (OSError, ValueError, KeyError, TypeError, AttributeError):
-                continue
+    def catalog(state_dir, workspace, *, trash=False, searchable=False, previews=False):
+        for item in catalog(state_dir, workspace, trash=trash):
+            if searchable:
+                item["search"] = Session.search_text(state_dir, workspace, item["id"])
+            elif not previews:
+                item.pop("user", None)
+                item.pop("assistant", None)
+            yield item
+
+    @staticmethod
+    def search_text(state_dir, workspace, session_id):
+        try:
+            saved = records(state_dir / "sessions" / f"{session_id}.jsonl", workspace=workspace)
+            if saved:
+                return session_id.casefold() + " " + json.dumps(saved, ensure_ascii=False).casefold()
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+        return ""
 
     @staticmethod
     def latest(state_dir, workspace):

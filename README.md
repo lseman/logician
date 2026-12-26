@@ -586,6 +586,12 @@ clears the search, then closes the sidebar; Ctrl+C closes it directly. Trash add
 marker beside the journal and preserves all files. Switch away from the current
 session before trashing it. Your draft is kept throughout.
 
+The session browser caches names, timestamps, workspace paths and short previews of
+the latest user and assistant messages in `<state-dir>/sessions/.catalog-v1.sqlite3`.
+On each open it checks journal file metadata and rereads only new or changed journals.
+Search reads complete journals on demand. The index is private to your account and
+can be removed with Logician closed. The next listing rebuilds it from the journals.
+
 Session names and forks are durable. Forks preserve the original journal, including
 history removed from active context. Resume redraws up to 500 recent journal
 messages; the on-screen transcript remains bounded. Session switching and file
