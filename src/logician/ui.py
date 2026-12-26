@@ -32,7 +32,8 @@ async def interactive(agent, display):
     unrecapped = 0  # Model turns since the last recap.
     attachments = Attachments(agent.config.state_dir, display)
     active = None
-    jobs = JobMonitor(lambda: getattr(agent.shell, "background_jobs", None), display)
+    jobs = JobMonitor(lambda: getattr(agent.shell, "background_jobs", None), display,
+                      changed=getattr(agent.shell, "jobs_changed", None))
 
     def show_agents(args):
         team = getattr(agent, "team", None)

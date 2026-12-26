@@ -72,13 +72,20 @@ class Shell:
         environment = env if env is not None else os.environ
         state = environment.get("LOGICIAN_STATE_DIR") or str(
             Path(os.getenv("XDG_DATA_HOME") or Path.home() / ".local/share") / "logician-python")
+        self.jobs_changed = asyncio.Event()
         self.output_dir = Path(output_dir) if output_dir is not None else Path(state) / "outputs"
         self.process = None
         self._stop_task = None
 
     @property
-    def background_jobs(self):
-        return BackgroundJobs(self.output_dir / "jobs")
+    def output_dir(self):
+        return self._output_dir
+
+    @output_dir.setter
+    def output_dir(self, directory):
+        self._output_dir = Path(directory)
+        self.background_jobs = BackgroundJobs(self._output_dir / "jobs", on_change=self.jobs_changed.set)
+        self.jobs_changed.set()
 
     def _event(self, command, *, background):
         return {"session": self.session_id, "cwd": str(self.workspace), "command": command,

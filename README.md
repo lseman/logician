@@ -333,6 +333,12 @@ input with **View logs** and **Stop** actions. `/jobs` lists the current session
 jobs; `/jobs logs JOB_ID`, `/jobs status JOB_ID`, and `/jobs stop JOB_ID` inspect
 or stop one, including while the model works.
 
+The terminal checks active jobs once a second, including jobs whose status is
+unknown. With no active jobs, the interval doubles from one second up to 30 seconds.
+Starting or stopping a local job, switching sessions, or using `/jobs` triggers an
+immediate check. Jobs started outside this terminal may take up to 30 seconds to
+appear while idle.
+
 The model starts one with `{"command":"python -m http.server 8000","background":true}`.
 It can manage jobs through the same Bash tool using `{"action":"list"}` or
 `{"action":"logs","job_id":"..."}` (also `status` and `stop`). Use an ordinary

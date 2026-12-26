@@ -52,7 +52,8 @@ def running(process):
 
 
 class BackgroundJobs:
-    def __init__(self, directory):
+    def __init__(self, directory, *, on_change=None):
+        self._on_change = on_change
         self.directory = Path(directory).resolve()
 
     def folder(self, job_id):
@@ -146,6 +147,9 @@ class BackgroundJobs:
             except (ValueError, OSError):
                 pass  # The persisted job remains discoverable if startup failed.
             raise
+        finally:
+            if self._on_change:
+                self._on_change()
 
     async def logs(self, job_id):
         info = await self.status(job_id)
@@ -161,6 +165,8 @@ class BackgroundJobs:
         for _ in range(140):
             info = json.loads((self.folder(job_id) / "status.json").read_text())
             if info["state"] not in ACTIVE:
+                if self._on_change:
+                    self._on_change()
                 return info
             await asyncio.sleep(0.05)
         raise ValueError("Job is still stopping; check /jobs again")

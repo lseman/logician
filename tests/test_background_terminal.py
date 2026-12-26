@@ -75,3 +75,29 @@ def test_requested_job_stop_is_not_a_failed_tool(tmp_path):
         screen.finish_command({"background": True, "state": "stopped", "exit_code": -15},
                               Text("stopped"), Text("stopped"), "stop")
         assert "failed" not in screen.visible_transcript
+
+
+async def test_local_start_and_stop_wake_monitor_before_next_poll(tmp_path, monkeypatch):
+    from logician import job_monitor
+
+    monkeypatch.setattr(job_monitor, "ACTIVE_INTERVAL", 60)
+    display = ui.Display(interactive=True)
+    shell = Shell(tmp_path, display.emit, output_dir=tmp_path / "outputs")
+    monitor = job_monitor.JobMonitor(lambda: shell.background_jobs, display, changed=shell.jobs_changed)
+    with create_pipe_input() as pipe:
+        display.screen = TerminalScreen(tmp_path, list, {}, print, lambda: False, lambda: None,
+                                        terminal_input=pipe, terminal_output=ResizableOutput())
+        running = asyncio.create_task(monitor.run())
+        job = None
+        try:
+            await until(lambda: monitor._owner == shell.background_jobs.directory)
+            job = await shell.execute({"command": "sleep 60", "background": True})
+            await until(lambda: monitor.remaining() == [job["job_id"]])
+            await shell.execute({"action": "stop", "job_id": job["job_id"]})
+            await until(lambda: not monitor.remaining())
+        finally:
+            running.cancel()
+            await asyncio.gather(running, return_exceptions=True)
+            if job:
+                await shell.background_jobs.stop(job["job_id"])
+            await shell.close()
