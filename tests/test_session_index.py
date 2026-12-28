@@ -3,6 +3,8 @@ import os
 import sqlite3
 from unittest.mock import patch
 
+import pytest
+
 from logician import session_index
 from logician.session import Session
 
@@ -93,5 +95,36 @@ def test_damaged_cached_row_is_repaired_from_journal(tmp_path):
         db.commit()
         assert Session.latest(tmp_path, tmp_path) == saved.id
         assert json.loads(db.execute("SELECT summary FROM sessions").fetchone()[0])["name"] == "goal"
+    finally:
+        db.close()
+
+
+def test_invalid_activity_cannot_win_continuation(tmp_path):
+    healthy = save(tmp_path, "healthy")
+    damaged = save(tmp_path, "damaged")
+    with damaged.path.open("a") as stream:
+        print(json.dumps({"type": "messages", "at": "zzz", "messages": []}), file=stream)
+    original = damaged.path.read_bytes()
+    for _ in range(2):
+        assert Session.latest(tmp_path, tmp_path) == healthy.id
+    assert damaged.path.read_bytes() == original
+    healthy.path.unlink()
+    with pytest.raises(ValueError, match="No previous conversation"):
+        Session.latest(tmp_path, tmp_path)
+
+
+def test_bad_cached_activity_is_rebuilt(tmp_path):
+    first = save(tmp_path, "first")
+    latest = save(tmp_path, "latest")
+    assert Session.latest(tmp_path, tmp_path) == latest.id
+    db = sqlite3.connect(tmp_path / "sessions" / ".catalog-v1.sqlite3")
+    try:
+        query = "SELECT summary FROM sessions WHERE id = ?"
+        summary = json.loads(db.execute(query, (first.id,)).fetchone()[0])
+        summary["activity"] = "zzz"
+        db.execute("UPDATE sessions SET summary = ? WHERE id = ?", (json.dumps(summary), first.id))
+        db.commit()
+        assert Session.latest(tmp_path, tmp_path) == latest.id
+        assert json.loads(db.execute(query, (first.id,)).fetchone()[0])["activity"] != "zzz"
     finally:
         db.close()

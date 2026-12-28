@@ -5,6 +5,7 @@ import os
 import sqlite3
 import stat
 from contextlib import closing
+from datetime import datetime
 
 from .journal import journal_rows
 
@@ -29,6 +30,9 @@ def _summary(path, workspace):
                 role = message["role"]
                 if role in {"user", "assistant"} and message.get("content"):
                     item[role] = " ".join(str(message["content"])[:800].split())
+        # Keep damaged journals browsable without selecting them for automatic continuation.
+        if isinstance(item["activity"], str) and not _valid_activity(item["activity"]):
+            item["activity"] = ""
         return owner, item
 
 
@@ -49,7 +53,17 @@ def _decode(summary, key):
         return None
     if not all(isinstance(item.get(role, ""), str) for role in ("user", "assistant")):
         return None
-    return item
+    return item if _valid_activity(item["activity"]) else None
+
+
+def _valid_activity(value):
+    if not value:
+        return True
+    try:
+        datetime.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
 
 
 def _scan(root, workspace, trash, db):
