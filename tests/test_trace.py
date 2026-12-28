@@ -201,3 +201,28 @@ async def test_agent_records_context_tools_and_session_switches(tmp_path):
     finally:
         await shell.close()
         agent.session.close()
+
+
+def test_trace_masks_nested_credentials_and_preserves_usage(tmp_path):
+    path = tmp_path / 'trace.jsonl'
+    Trace(path).record('event', data={
+        'token': 'dummy-token', 'nested': [{'private_key': 'dummy-key'}],
+        'arguments': json.dumps({'privateKey': 'dummy-tool', 'PRIVATE-KEY': 'dummy-other'}),
+        'input_tokens': 12, 'output_tokens': 3, 'text': 'token',
+    })
+    assert 'dummy' not in path.read_text()
+    data = next(replay(path))['data']
+    assert data['token'] == data['nested'][0]['private_key'] == '[redacted]'
+    assert set(json.loads(data['arguments']).values()) == {'[redacted]'}
+    assert (data['input_tokens'], data['output_tokens'], data['text']) == (12, 3, 'token')
+
+
+@pytest.mark.parametrize('kind', ['request', 'response'])
+@pytest.mark.parametrize('fields', [{}, *({'request_id': v} for v in ([], {}, None, ' ', 1))])
+def test_inspect_rejects_invalid_request_ids(tmp_path, capsys, kind, fields):
+    path = tmp_path / 'trace.jsonl'
+    path.write_text(json.dumps(dict(version=1, kind=kind, **fields)) + '\n')
+    assert main(['inspect', str(path)]) == 1
+    output = capsys.readouterr()
+    assert not output.out
+    assert output.err == 'Trace: Invalid request_id\n'

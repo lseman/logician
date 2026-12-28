@@ -13,7 +13,8 @@ from uuid import uuid4
 VERSION = 1
 RECORD_LIMIT = 4 * 1024 * 1024
 DEFAULT_LIMIT = 32 * 1024 * 1024
-_SECRET_KEY = re.compile(r"(?:^|[_-])(?:api[_-]?key|access[_-]?token|refresh[_-]?token|"
+_SECRET_KEY = re.compile(r"^token$|(?:^|[_-])(?:private[._ -]?key|api[_-]?key|"
+                         r"access[_-]?token|refresh[_-]?token|"
                          r"authorization|password|secret|credential)s?$", re.IGNORECASE)
 _AUTH = re.compile(r"(?i)(\b(?:Bearer|Basic)\s+)[A-Za-z0-9._~+/=-]+")
 
@@ -153,10 +154,14 @@ def main(argv=None):
                 kind = record['kind']
                 counts[kind] = counts.get(kind, 0) + 1
                 omitted += bool(record.get('omitted'))
-                if kind == 'request':
-                    pending.add(record.get('request_id'))
-                elif kind == 'response':
-                    pending.discard(record.get('request_id'))
+                if kind in ('request', 'response'):
+                    request_id = record.get('request_id')
+                    if not isinstance(request_id, str) or not request_id.strip():
+                        raise ValueError('Invalid request_id')
+                    if kind == 'request':
+                        pending.add(request_id)
+                    else:
+                        pending.discard(request_id)
             print(json.dumps({'records': counts, 'incomplete_requests': len(pending), 'omitted_records': omitted}))
     except (OSError, ValueError) as error:
         print(f'Trace: {error}', file=sys.stderr)
