@@ -107,9 +107,11 @@ def render(session, *, title=None):
     """The complete HTML document for a session."""
     entries = timeline(session)
     header = next((entry for entry in entries if entry["kind"] == "header"), None)
-    metadata = next((entry for entry in entries if entry["kind"] == "metadata"), None)
-    name = (metadata or {}).get("name") or title or "Logician session"
-    connection = (metadata or {}).get("connection") or {}
+    # Each metadata record holds only what changed, so the latest value of each field is current.
+    metadata = {key: value for entry in entries if entry["kind"] == "metadata"
+                for key, value in entry.items() if value is not None}
+    name = metadata.get("name") or title or "Logician session"
+    connection = metadata.get("connection") or {}
     model = (connection.get("config") or {}).get("model") or "unknown model"
     started = (header or {}).get("at") or ""
     parts = [f"<h1>{html.escape(str(name))}</h1>",
