@@ -152,7 +152,13 @@ def main():
     if args.prompt == "-":
         if sys.stdin.isatty():
             arg_parser.error("Pipe a prompt into logician -p -")
+        if hasattr(sys.stdin, "reconfigure"):
+            # A piped diff or log may hold bytes that are not valid text; keep the rest of the prompt.
+            sys.stdin.reconfigure(errors="replace")
         args.prompt = sys.stdin.read()
+    elif args.prompt is not None:
+        # Undecodable argument bytes arrive as lone surrogates, which cannot be journaled or sent.
+        args.prompt = os.fsencode(args.prompt).decode(errors="replace")
     if args.prompt is not None and not args.prompt.strip():
         arg_parser.error("Prompt is empty")
     args.interactive = not (args.prompt or args.retry)
