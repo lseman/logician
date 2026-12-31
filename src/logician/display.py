@@ -406,6 +406,7 @@ class Display:
         for command, description in getattr(self, "command_menu", COMMANDS).items():
             table.add_row(command, description)
         table.add_row("!command / !!command", "Run shell; share output with next message / keep private")
+        table.add_row("$skill-name", "Use a skill, anywhere in a message; /skills lists them")
         table.add_row("Enter / Alt+Enter", "Send or steer at next step / insert a new line")
         table.add_row("Alt+Q", "Toggle /queue on a message draft")
         table.add_row("↑ on empty input", "Take back the last pending message")
