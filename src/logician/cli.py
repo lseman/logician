@@ -7,7 +7,7 @@ from pathlib import Path
 
 
 def default_state_dir():
-    return Path(os.getenv("XDG_DATA_HOME", Path.home() / ".local/share")) / "logician-python"
+    return Path(os.getenv("XDG_DATA_HOME") or Path.home() / ".local/share") / "logician-python"
 
 
 def add_connection_arguments(result, state_dir):
