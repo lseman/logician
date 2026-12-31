@@ -119,10 +119,10 @@ def front_matter(text):
 
 def expand(text, workspace, config_path=None, skills=(), taken=()):
     """The message a `/name words` stands for, or None when no such command is here."""
-    head, _, rest = text.strip().partition(" ")
+    head, *rest = text.split(maxsplit=1) or [""]  # Arguments may start on the next line.
     if not head.startswith("/") or len(head) < 2:
         return None
-    name, arguments = head[1:].lower(), rest.strip()
+    name, arguments = head[1:].lower(), "".join(rest).strip()
     command = next((item for item in available(workspace, config_path, skills, taken)
                     if item["name"] == name), None)
     if command is None:
