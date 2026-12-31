@@ -211,13 +211,21 @@ class Shell:
             finally:
                 await self._stop(process)
                 await reader
-            preview = output.decode(errors="replace")
             if truncated:
-                tail = output[-12288:]
-                omitted = total - len(head) - len(tail)
-                preview = (head.decode(errors="replace") +
+                # Count a code point split by either byte limit as part of the omission.
+                prefix, used = codecs.utf_8_decode(head, "replace", False)
+                start = len(output) - 12288
+                for byte in output[start:start + 3]:
+                    if not 0x80 <= byte <= 0xBF:
+                        break
+                    start += 1
+                tail = output[start:]
+                omitted = total - used - len(tail)
+                preview = (prefix +
                            f"\n… {omitted} bytes omitted; full output: {log.name} …\n" +
                            tail.decode(errors="replace"))
+            else:
+                preview = output.decode(errors="replace")
             return {"exit_code": process.returncode, "output": preview,
                     "output_path": str(Path(log.name).resolve()), "output_bytes": total,
                     "truncated": truncated, "timed_out": timed_out}
