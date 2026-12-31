@@ -58,6 +58,10 @@ def timeline(session):
             kept = len(record.get("groups") or [])
             entries.append({"kind": "note", "text": f"Active context edited ({record.get('origin') or 'manual'}); "
                                                     f"{kept} group(s) kept for the next request."})
+            if introduced := record.get("introduced"):
+                # Edits can add messages found in no other record, such as a screenshot to inspect.
+                entries.append({"kind": "note", "text": f"The edit added {len(introduced)} message(s):"})
+                entries.append({"kind": "group", "group_id": None, "messages": introduced, "reset": False})
     return entries
 
 
