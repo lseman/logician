@@ -8,12 +8,7 @@ import pytest
 from rich.console import Console
 
 from logician import usercommands
-from logician.skills import Skill
 from logician.ui import COMMANDS, Display
-
-
-def skill(name, description="A skill", root=Path("/skills")):
-    return Skill(name=name, key=name, description=description, path=root / name / "SKILL.md")
 
 
 def write(directory: Path, name: str, body: str):
@@ -39,8 +34,7 @@ def test_later_directories_replace_earlier_ones_and_taken_names_are_kept(tmp_pat
     write(tmp_path / "config" / "commands", "deploy", "User deploy.\n")
     write(workspace / ".logician" / "commands", "deploy", "Project deploy.\n")
     found = {item["name"]: item for item in
-             usercommands.available(workspace, config, skills=[skill("deploy", "Skill deploy")],
-                                    taken=("/model", "/deploy"))}
+             usercommands.available(workspace, config, taken=("/model", "/deploy"))}
     assert "deploy" not in found  # Logician keeps its own meaning for a taken name.
     write(workspace / ".logician" / "commands", "model", "Shadow.\n")
     found = {item["name"]: item for item in usercommands.available(workspace, config)}
@@ -69,14 +63,12 @@ def test_expansion_substitutes_arguments_and_appends_them_when_absent(tmp_path):
     assert usercommands.expand("/deploy", workspace, tmp_path / "config.json") == "Deploy the  environment now."
 
 
-def test_expansion_covers_builtins_skills_and_unknown_names(tmp_path):
+def test_expansion_covers_builtins_and_unknown_names(tmp_path):
     workspace = tmp_path / "work"
     text = usercommands.expand("/init focus on tests", workspace, None)
     assert text.startswith("Look through this repository") and text.endswith("focus on tests")
     review = usercommands.expand("/review", workspace, None)
     assert review.startswith("Review my uncommitted changes")
-    found = usercommands.expand("/reviewer", workspace, None, [skill("reviewer")])
-    assert found is not None and found.startswith("Use the `reviewer` skill")
     assert usercommands.expand("/nope", workspace, None) is None
     assert usercommands.expand("plain text", workspace, None) is None
     assert usercommands.expand("/", workspace, None) is None
@@ -85,9 +77,8 @@ def test_expansion_covers_builtins_skills_and_unknown_names(tmp_path):
 def test_menu_lists_commands_with_descriptions_and_never_shadows_builtins(tmp_path):
     workspace = tmp_path / "work"
     write(tmp_path / "commands", "deploy", "---\ndescription: Deploy the site\n---\nDeploy.\n")
-    menu = usercommands.menu(workspace, tmp_path / "config.json", [skill("audit")], taken=COMMANDS)
+    menu = usercommands.menu(workspace, tmp_path / "config.json", taken=COMMANDS)
     assert menu["/deploy"] == "Deploy the site"
-    assert menu["/audit"] == "A skill"
     assert menu["/init"] == "Write an AGENTS.md for this repository"
     assert not {"/model", "/help"} & set(menu)
 

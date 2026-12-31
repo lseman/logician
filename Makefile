@@ -3,7 +3,11 @@ UV ?= uv
 .PHONY: install dev start test lint build check preview
 
 install:
-	$(UV) tool install --force .
+	$(UV) run --extra legroom python -I -c "import logician.cli" >/dev/null
+	@set -eu; bin="$$($(UV) tool dir --bin)"; \
+	mkdir -p "$$bin"; \
+	ln -sfn "$(CURDIR)/scripts/logician" "$$bin/logician"; \
+	echo "Installed $$bin/logician linked to $(CURDIR)"
 
 dev:
 	$(UV) sync --extra dev

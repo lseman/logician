@@ -26,6 +26,7 @@ from .config import (
     credential,
     settings_path,
 )
+from .composer import connection_label
 from .control import clean
 from .export import write_html
 from .session import Session
@@ -233,6 +234,7 @@ class UserCommands:
                                  api_key=credential(fields['base_url'], fields['api_key_env']))
                 await agent.change_config(config)
                 self.display.model = agent.config.model
+                self.display.connection_tag = connection_label(agent.config)
                 self.display.context_limit = agent.provider.context_limit
                 self.display.context_tokens = self.display.cached_tokens = self.display.tokens_per_second = None
                 console.print(Text('Connection: ' + value + ' (this session)', style='dim'))

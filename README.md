@@ -16,7 +16,13 @@ logician -c "Verify the last change"
 git diff | logician -p -
 ```
 
-After installing with `uv tool install .`, use `logician` directly.
+Run `make install` to link `logician` in uv's executable directory to this checkout.
+If switching from a standalone uv installation, run `uv tool uninstall logician` first.
+Each launch uses `uv run` with the Legroom extra and the current checkout's code.
+Your working directory stays the workspace. Pull updates yourself and restart
+Logician to pick them up. Run `make install` again if you move the checkout.
+
+For a standalone copy, use `uv tool install .`.
 `-c` or `--continue` resumes the most recent conversation in this workspace.
 Empty sessions, renames and trashed conversations do not count. If no conversation
 exists or the latest one is locked, Logician reports the problem. Use `-p TEXT`
@@ -533,8 +539,7 @@ so it steers, queues, and carries draft images like any other message.
 
 Two commands come with Logician: `/init` writes or improves this repository's
 `AGENTS.md`, and `/review` reviews the uncommitted changes without editing them.
-Every discovered skill is also callable by name as `$skill-name task` or
-`/skill-name task`; it tells the model to read that skill first and follow it. `/refresh` reloads the command
+`/refresh` reloads the command
 list after you add or edit a file.
 
 ## Lifecycle hooks
@@ -939,13 +944,14 @@ with bash on demand. Longer descriptions remain available in `/skills`.
 $python-implementation Fix the parser and verify it
 ```
 
-Name skills anywhere in a message with `$NAME` or `/NAME`, for example
-`Fix the parser with $python-implementation, then check it with /code-review`.
-Typing `$` or `/` after a space, or at the start of a message, offers matching
-skills; Tab picks one and Enter closes the menu without sending. Paths and
+Name skills anywhere in a message with `$NAME`, for example
+`Fix the parser with $python-implementation, then check it with $code-review`.
+Type `$` at the start of a message or after whitespace to see matching skills.
+Tab picks one and Enter closes the menu without sending. The `/` menu only
+suggests commands. Paths and
 Markdown code are left alone.
 
-Explicit `/skill NAME [task]`, `$NAME` and mid-message `/NAME` invocations load the full instructions
+Explicit `/skill NAME [task]` and `$NAME` invocations load the full instructions
 into that user message and preserve them in the session journal. The skill's
 directory is included so references and scripts resolve correctly. Skills with
 `disable-model-invocation: true` are omitted from the automatic model catalog but

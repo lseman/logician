@@ -2,13 +2,16 @@
 
 import asyncio
 import difflib
+import ipaddress
 import io
 import os
 import re
+import socket
 import sys
 import time
 from itertools import chain, groupby, islice
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from prompt_toolkit.application import Application, get_app, get_app_session
 from prompt_toolkit.completion import Completer, Completion
@@ -63,8 +66,30 @@ def compact_count(value):
     return str(value)
 
 
+def connection_label(config):
+    """Short status bar tag for what this session talks to: the connection name and whether its server is
+    local (this machine, loopback) or remote."""
+    name = getattr(config, "connection", None) or ""
+    host = ""
+    if base_url := getattr(config, "base_url", ""):
+        try:
+            host = (urlsplit(base_url).hostname or "").casefold()
+        except ValueError:
+            host = ""
+    if not host:
+        return name
+    try:
+        address = ipaddress.ip_address(host)
+        place = "local" if address.is_loopback or address.is_unspecified else "remote"
+    except ValueError:
+        names = {socket.gethostname().casefold(), socket.gethostname().split(".")[0].casefold()}
+        place = "local" if host == "localhost" or host in names else "remote"
+    return f"{name} ({place})" if name else place
+
+
 def status_bar(state, model, context, input_tokens, output_tokens, elapsed, width=None, *,
-               context_tokens=None, context_limit=None, cached_tokens=None, tokens_per_second=None, activity=None):
+               context_tokens=None, context_limit=None, cached_tokens=None, tokens_per_second=None, activity=None,
+               connection=None):
     """Measured request context when available; secondary details yield on narrow terminals."""
     width = max(0, (width if width is not None else get_app().output.get_size().columns) - 1)
     base, separator, suffix = state.partition(" · ")
@@ -106,6 +131,8 @@ def status_bar(state, model, context, input_tokens, output_tokens, elapsed, widt
 
     add_detail(left, fit_label(activity, min(36, max(0, available - 5))) if activity else "")
     add_detail(left, name)
+    if connection:
+        add_detail(left, connection)
     if context_limit and context_tokens is not None:
         percent = max(0, round(100 * context_tokens / context_limit))
         meter = f" {percent}%"
@@ -153,15 +180,15 @@ class CommandCompleter(Completer):
             starts = [item for item in offered if ("$" + item[0].casefold()).startswith(word)]
             for name, about in starts:
                 yield Completion("$" + name, start_position=-len(text), display_meta=about)
-        elif self.inline_skills and (match := re.search(r"\s([$/][A-Za-z0-9_-]*)$", prose(text))):
+        elif self.inline_skills and (match := re.search(r"\s(\$[A-Za-z0-9_-]*)$", prose(text))):
             # Inside a message only skills complete, and one already named is not offered again.
             word = match[1].casefold()
             named = inline_names(text[:-len(word)])
             offered = [(name, about) for name, about in self.inline_skills(text) if name.casefold() not in named]
-            starts = [item for item in offered if (word[0] + item[0].casefold()).startswith(word)]
+            starts = [item for item in offered if ("$" + item[0].casefold()).startswith(word)]
             inside = [item for item in offered if item not in starts and word[1:] in item[0].casefold()]
             for name, about in starts + inside:
-                yield Completion(word[0] + name, start_position=-len(word), display_meta=about)
+                yield Completion("$" + name, start_position=-len(word), display_meta=about)
         match = re.search(r'(?:^|\s)@("[^"\n]*|[^\s"]*)$', text)
         if match:
             token = match[1]

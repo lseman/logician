@@ -1,11 +1,10 @@
-"""Slash commands that are messages: the person's own Markdown files, skills by name, and two builtins.
+"""Slash commands that are messages: the person's own Markdown files and two builtins.
 
 Typed as `/name more words`, they send their text to the model with the words placed at `$ARGUMENTS`, or appended
 after the body when the file has no placeholder. They decide nothing for the model: they are what the person would
 have typed, kept. Logician's own commands keep their meaning and are never shadowed.
 
 Looked up in this order, a later entry replacing an earlier one of the same name:
-    skills already discovered for this session
     <config directory>/commands/NAME.md      the person's own
     <repository>/.logician/commands/NAME.md  the project's, in a folder the person trusts
 """
@@ -70,14 +69,9 @@ def without_front_matter(text):
     return text
 
 
-def available(workspace, config_path=None, skills=(), taken=()):
-    """Every command here: name without the slash, description, kind, and path for a file or skill."""
+def available(workspace, config_path=None, *, taken=()):
+    """Every command here: name without the slash, description, kind, and path for a file."""
     found = {}
-    for skill in skills:
-        name = skill.name.lower()
-        if NAME.fullmatch(name):
-            found[name] = {"name": name, "description": (skill.description or "a skill")[:200],
-                           "kind": "skill", "path": str(skill.path)}
     for name, (about, _) in BUILTIN.items():
         found[name] = {"name": name, "description": about, "kind": "builtin", "path": ""}
     for directory in command_dirs(workspace, config_path):
@@ -102,20 +96,18 @@ def available(workspace, config_path=None, skills=(), taken=()):
                   key=lambda command: command["name"])
 
 
-def expand(text, workspace, config_path=None, skills=(), taken=()):
+def expand(text, workspace, config_path=None, *, taken=()):
     """The message a `/name words` stands for, or None when no such command is here."""
     head, *rest = text.split(maxsplit=1) or [""]  # Arguments may start on the next line.
     if not head.startswith("/") or len(head) < 2:
         return None
     name, arguments = head[1:].lower(), "".join(rest).strip()
-    command = next((item for item in available(workspace, config_path, skills, taken)
+    command = next((item for item in available(workspace, config_path, taken=taken)
                     if item["name"] == name), None)
     if command is None:
         return None
     if command["kind"] == "builtin":
         body = BUILTIN[name][1]
-    elif command["kind"] == "skill":
-        body = f"Use the `{name}` skill: read {command['path']} first and follow it.\n\n$ARGUMENTS"
     else:
         try:
             body = without_front_matter(Path(command["path"]).read_text(encoding="utf-8", errors="replace"))
@@ -128,7 +120,7 @@ def expand(text, workspace, config_path=None, skills=(), taken=()):
     return body.strip()
 
 
-def menu(workspace, config_path=None, skills=(), taken=()):
+def menu(workspace, config_path=None, *, taken=()):
     """Command name to description, for the composer's completion list and /help."""
     return {"/" + command["name"]: command["description"]
-            for command in available(workspace, config_path, skills, taken)}
+            for command in available(workspace, config_path, taken=taken)}

@@ -1,5 +1,6 @@
 import io
 import json
+import socket
 from types import SimpleNamespace
 
 import pytest
@@ -8,7 +9,7 @@ from prompt_toolkit.utils import get_cwidth
 from rich.console import Console
 
 from logician import brand
-from logician.composer import CommandCompleter, status_bar
+from logician.composer import CommandCompleter, connection_label, status_bar
 from logician.ui import COMMANDS, Display
 
 
@@ -194,6 +195,24 @@ def test_status_bar_removes_repository_and_quantization_noise():
     assert "GGUF" not in text
     assert "UD-Q4" not in text
     assert fragments[0][0] == "class:status-ready"
+
+
+def test_status_bar_shows_connection_and_place():
+    fragments = status_bar("ready", "model", 1000, 0, 0, 0, 100, connection="home (local)")
+    text = "".join(part for _, part in fragments)
+    assert "home (local)" in text
+    fragments = status_bar("ready", "model", 1000, 0, 0, 0, 100)
+    assert "local" not in "".join(part for _, part in fragments)
+
+
+def test_connection_label_classifies_the_server():
+    label = connection_label
+    assert label(SimpleNamespace(base_url="http://localhost:11434/v1", connection=None)) == "local"
+    assert label(SimpleNamespace(base_url="http://127.0.0.1:8080/v1", connection="home")) == "home (local)"
+    assert label(SimpleNamespace(base_url="http://100.102.123.74:8080/v1", connection="office")) == "office (remote)"
+    assert label(SimpleNamespace(base_url="https://api.openai.com/v1", connection=None)) == "remote"
+    assert label(SimpleNamespace(base_url="http://%s:8080/v1" % socket.gethostname(), connection=None)) == "local"
+    assert label(SimpleNamespace(base_url="", connection="flat")) == "flat"
 
 
 def test_task_stats_clear_missing_measurements_and_reset():

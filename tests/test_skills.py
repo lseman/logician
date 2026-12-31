@@ -50,6 +50,7 @@ def test_duplicate_names_require_qualified_paths(tmp_path):
     with pytest.raises(ValueError, match="Ambiguous skill"):
         resolve(skills, "example")
     assert resolve(skills, "two/example").path == second
+    assert prepare_prompt("$two/example", skills)[1] == [resolve(skills, "two/example")]
 
 
 @pytest.mark.parametrize("description,expected", [
@@ -131,17 +132,18 @@ async def test_agent_loads_and_journals_invoked_skill_and_can_reload(tmp_path):
         session.close()
 
 
-def test_skills_named_with_a_slash_inside_a_message(tmp_path):
+def test_skills_named_with_a_dollar_sign_inside_a_message(tmp_path):
     make_skill(tmp_path, "example")
     make_skill(tmp_path, "second", "second")
     skills = discover(tmp_path)
-    prompt, selected = prepare_prompt("Use /Example, then /second. And /example again", skills)
+    prompt, selected = prepare_prompt("Use $Example, then $second. And $example again", skills)
     assert [skill.name for skill in selected] == ["example", "second"]
     assert prompt.count("BODY_ONLY") == 2
-    assert prompt.endswith("Use /Example, then /second. And /example again")
+    assert prompt.endswith("Use $Example, then $second. And $example again")
 
 
 @pytest.mark.parametrize("text", [
+    "run `$example`", "/example task", "Use /Example, then /example again",
     "see /example/file", "see /example.md", "see src/example", "run `/example`", "run ``a ` /example``",
     "```sh\n/example\n```", "text\n~~~\n /example", "unfinished ` /example", "/unknown here",
 ])
@@ -151,4 +153,4 @@ def test_paths_code_and_unknown_names_are_not_skills(tmp_path, text):
 
 
 def test_text_after_code_is_still_read():
-    assert inline_names("`a` /one\n```\n/no\n```\n/two") == ["one", "two"]
+    assert inline_names("`a` $one\n```\n$no\n```\n$two") == ["one", "two"]

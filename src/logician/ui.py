@@ -18,7 +18,7 @@ from .display import Display, response_view, tool_result_view
 from .draft import clipboard_image
 from .job_monitor import JobMonitor
 from .message_queue import MessageQueue
-from .skills import INLINE as INLINE_SKILL
+from .skills import MENTION as SKILL_MENTION
 
 __all__ = ["COMMANDS", "Display", "interactive", "response_view", "tool_result_view"]
 
@@ -129,7 +129,7 @@ async def interactive(agent, display):
             # A user command is the message the person would have typed; expand it before anything else decides.
             expanded = usercommands.expand(text, agent.config.workspace,
                                            getattr(agent.config, "config_path", None),
-                                           getattr(agent, "skills", []), taken)
+                                           taken=taken)
             if expanded is not None:
                 text = expanded
         if text in {"/exit", "/quit"}:
@@ -375,8 +375,9 @@ async def interactive(agent, display):
     def refresh_commands():
         command_menu.clear()
         command_menu.update(COMMANDS)
-        command_menu.update(usercommands.menu(agent.config.workspace, getattr(agent.config, "config_path", None),
-                                              getattr(agent, "skills", []), taken))
+        workspace = agent.config.workspace
+        config_path = getattr(agent.config, "config_path", None)
+        command_menu.update(usercommands.menu(workspace, config_path, taken=taken))
 
     refresh_commands()
     display.command_menu = command_menu
@@ -388,7 +389,7 @@ async def interactive(agent, display):
         if head.startswith("!") or head in COMMANDS and head not in {"/queue", "/skill"}:
             return []
         return [(skill.name, skill.description) for skill in getattr(agent, "skills", [])
-                if INLINE_SKILL.fullmatch("/" + skill.name)]
+                if SKILL_MENTION.fullmatch("$" + skill.name)]
 
     def resume_session(session_id):
         # The queue waits for the active task and reports sessions that cannot be opened.

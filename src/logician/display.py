@@ -18,7 +18,7 @@ from rich.text import Text
 
 from . import brand
 from .commands import COMMANDS
-from .composer import compact_count, fit_label, status_bar
+from .composer import compact_count, connection_label, fit_label, status_bar
 from .config import context_mode, default_config_path
 from .control import StreamCleaner, clean
 from .events import JsonlDisplay
@@ -166,6 +166,7 @@ class Display:
         self.show_thinking = True
         self.last_tool_result = None
         self.model = ""
+        self.connection_tag = ""
         self.state = "ready"
         self.activity = None
         self.context_characters = 0
@@ -298,6 +299,7 @@ class Display:
             context_tokens=self.context_tokens, context_limit=self.context_limit,
             cached_tokens=self.cached_tokens, tokens_per_second=self.tokens_per_second,
             activity=self.activity if self.state != "ready" else None,
+            connection=self.connection_tag,
         )
 
     def connection(self, agent, room):
@@ -340,6 +342,7 @@ class Display:
 
     def welcome(self, agent):
         self.model = agent.config.model
+        self.connection_tag = connection_label(agent.config)
         self.context_limit = getattr(agent.provider, "context_limit", None) if hasattr(agent, "provider") else None
         self.context_characters = len(json.dumps(agent.messages()))
         styles = self.styles

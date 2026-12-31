@@ -236,29 +236,18 @@ async def test_session_history_show_more_loads_ten_at_a_time(tmp_path, monkeypat
             await app
 
 
-def test_only_skills_complete_inside_a_message(tmp_path):
+def test_skills_complete_only_with_a_dollar_sign(tmp_path):
     offered = [("pdf", "Read PDFs"), ("web-pdf", "Fetch"), ("docs", "Write")]
     completer = CommandCompleter(COMMANDS, tmp_path, lambda text: [] if text.startswith("!") else offered)
 
     def names(text):
         return [item.text for item in completer.get_completions(Document(text), CompleteEvent())]
 
-    assert names("use /") == ["/pdf", "/web-pdf", "/docs"]
-    assert names("use /PDF") == ["/pdf", "/web-pdf"]
-    assert names("use /pdf and /") == ["/web-pdf", "/docs"]
-    assert names("line\n/do") == ["/docs"]
-    for text in ("use `/pd", "```\n/pd", "path/pd", "/tmp/pd", "see /tmp/pd", "!ls /pd"):
-        assert not names(text), text
     assert "/model" in names("/mod")
-
-
-def test_skills_also_complete_with_a_dollar_sign(tmp_path):
-    offered = [("pdf", "Read PDFs"), ("web-pdf", "Fetch"), ("docs", "Write")]
-    completer = CommandCompleter(COMMANDS, tmp_path, lambda text: [] if text.startswith("!") else offered)
-
-    def names(text):
-        return [item.text for item in completer.get_completions(Document(text), CompleteEvent())]
-
+    for text in ("use /", "use /PDF", "use /pdf and /", "line\n/do", "path/pd", "/tmp/pd"):
+        assert not names(text), text
+    assert names("use $PDF") == ["$pdf", "$web-pdf"]
+    assert names("use /pdf and $") == names("$")
     assert names("$") == ["$pdf", "$web-pdf", "$docs"]
     assert names("$PD") == ["$pdf"]
     assert names("use $") == ["$pdf", "$web-pdf", "$docs"]

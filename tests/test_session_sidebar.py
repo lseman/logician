@@ -228,17 +228,23 @@ async def test_browsing_commands_and_inline_skills_in_the_app(tmp_path, monkeypa
         try:
             await until(lambda: screens and screens[0].app.is_running)
             screen = screens[0]
-            pipe.send_text("do work with /pd")
+            pipe.send_text("/")
+            await until(lambda: screen.input.buffer.complete_state)
+            choices = {item.text for item in screen.input.buffer.complete_state.completions}
+            assert "/skills" in choices and "/pdf-tools" not in choices
+            screen.input.buffer.reset()
+            assert "/pdf-tools" not in display.command_menu
+            pipe.send_text("do work with $pd")
             await until(lambda: screen.input.buffer.complete_state)
             pipe.send_text("\t")
-            await until(lambda: screen.input.text == "do work with /pdf-tools")
+            await until(lambda: screen.input.text == "do work with $pdf-tools")
             pipe.send_text("\r")  # Closes the menu without sending.
             await until(lambda: screen.input.buffer.complete_state is None)
             assert not requests
             pipe.send_text("\r")
             await until(lambda: requests)
             assert "PDF_BODY" in requests[0]
-            assert requests[0].endswith("do work with /pdf-tools")
+            assert requests[0].endswith("do work with $pdf-tools")
 
             pipe.send_text(command + "\n")  # Browsing never waits for the running task.
             await until(lambda: screen.sessions.is_open)

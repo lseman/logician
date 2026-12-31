@@ -7,11 +7,7 @@ import textwrap
 from dataclasses import dataclass
 from pathlib import Path
 
-# A skill named inside a message, as `/name`. Paths such as /usr/bin or /notes.md are not names.
-INLINE = re.compile(r"(?<!\S)/([a-z0-9][a-z0-9_-]*)(?![\w/-]|\.\w)", re.IGNORECASE)
-# The same skill named with a dollar sign, as codex does: `$name`. Shell variables and prices such as
-# `$VAR` and `$5` never name a skill that exists, so they are simply not matched below.
-MENTION = re.compile(r"(?<![\w$])\$([a-z0-9][a-z0-9_-]*)(?![\w.-])", re.IGNORECASE)
+MENTION = re.compile(r"(?<![\w$])\$([a-z0-9][a-z0-9_/-]*)(?![\w-]|\.\w)", re.IGNORECASE)
 CODE = re.compile(r"^[ \t]*(?P<fence>`{3,}|~{3,}).*?(?:^[ \t]*(?P=fence)[`~]*[ \t]*$|\Z)"
                   r"|(?<!`)(?P<ticks>`+)(?!`)(?:[^\n]*?(?<!`)(?P=ticks)(?!`)|[^\n]*)", re.MULTILINE | re.DOTALL)
 
@@ -23,7 +19,7 @@ def prose(text):
 
 def inline_names(text):
     text = prose(text)
-    return [name.casefold() for name in INLINE.findall(text) + MENTION.findall(text)]
+    return [name.casefold() for name in MENTION.findall(text)]
 
 
 @dataclass(frozen=True)
@@ -154,14 +150,14 @@ def prepare_prompt(prompt, skills):
         request = task.strip() or f"Use the {skill.name} skill."
     else:
         request = prompt
-    for name in re.findall(r"(?<![\w$])\$([A-Za-z0-9][A-Za-z0-9_/-]*)", request):
-        if any(name in {skill.name, skill.key} for skill in skills):
-            skill = resolve(skills, name)
-            selected[skill.path] = skill
-    for name in inline_names(request):
-        if match := next((skill for skill in skills if skill.name.casefold() == name), None):
-            skill = resolve(skills, match.name)
-            selected[skill.path] = skill
+    for name in MENTION.findall(prose(request)):
+        if not any(name in {skill.name, skill.key} for skill in skills):
+            match = next((skill for skill in skills if skill.name.casefold() == name.casefold()), None)
+            if match is None:
+                continue
+            name = match.name
+        skill = resolve(skills, name)
+        selected[skill.path] = skill
     if not selected:
         return prompt, []
     blocks = []

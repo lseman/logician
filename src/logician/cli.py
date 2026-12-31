@@ -100,8 +100,7 @@ async def run(args, display):
                 prompt = args.prompt
                 if prompt.startswith("/"):
                     # A user command is the message the person would have typed; expand it before sending.
-                    prompt = usercommands.expand(prompt, config.workspace, config.config_path,
-                                                 agent.skills, set()) or prompt
+                    prompt = usercommands.expand(prompt, config.workspace, config.config_path) or prompt
                 await agent.run(prompt)
         else:
             from .ui import interactive

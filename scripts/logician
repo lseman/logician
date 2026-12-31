@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+
+# Resolve the installed symlink without changing the caller's workspace.
+launcher=$(realpath "$0")
+project=$(dirname "$(dirname "$launcher")")
+exec uv run --project "$project" --extra legroom logician "$@"
