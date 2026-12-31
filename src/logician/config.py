@@ -212,6 +212,8 @@ class Settings:
             return {}
         except json.JSONDecodeError as error:
             raise ValueError(f"{self.path}:{error.lineno}:{error.colno}: {error.msg}") from error
+        except UnicodeDecodeError as error:
+            raise ValueError(f"{self.path}: {error}") from error
         try:
             return self.validator(data)
         except ValueError as error:

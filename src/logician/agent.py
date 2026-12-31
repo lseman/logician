@@ -201,7 +201,8 @@ class Agent:
         staged._base_system = PROMPT.format(workspace=self.config.workspace)
         instructions = self.config.workspace / "AGENTS.md"
         if instructions.is_file():
-            staged._base_system += "\nProject instructions (AGENTS.md):\n" + instructions.read_text()
+            staged._base_system += "\nProject instructions (AGENTS.md):\n" + instructions.read_text(
+                encoding="utf-8", errors="replace")
         staged.reload_skills()
         self._base_system, self._catalog = staged._base_system, staged._catalog
         self.skills, self.mcp_servers, self.system = staged.skills, staged.mcp_servers, staged.system

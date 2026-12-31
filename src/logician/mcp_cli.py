@@ -16,7 +16,7 @@ def parser():
     result = argparse.ArgumentParser(prog="logician mcp", description="MCP tools through the shell")
     result.add_argument("--workspace", default=os.getenv("LOGICIAN_WORKSPACE", "."))
     result.add_argument("--state-dir", default=os.getenv("LOGICIAN_STATE_DIR") or str(
-        Path(os.getenv("XDG_DATA_HOME", Path.home() / ".local/share")) / "logician-python"))
+        Path(os.getenv("XDG_DATA_HOME") or Path.home() / ".local/share") / "logician-python"))
     result.add_argument("--config", default=os.getenv("LOGICIAN_CONFIG"))
     result.add_argument("--mcp-config", default=os.getenv("LOGICIAN_MCP_CONFIG") or None)
     commands = result.add_subparsers(dest="action")

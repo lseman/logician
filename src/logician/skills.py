@@ -166,7 +166,7 @@ def prepare_prompt(prompt, skills):
         return prompt, []
     blocks = []
     for skill in selected.values():
-        body = skill.path.read_text(encoding="utf-8")
+        body = skill.path.read_text(encoding="utf-8", errors="replace")
         blocks.append(f"Skill: {skill.name}\nSource: {skill.path}\n"
                       f"Base directory for references and scripts: {skill.path.parent}\n\n{body}")
     return "\n\n".join(blocks) + "\n\nUser request:\n" + request, list(selected.values())

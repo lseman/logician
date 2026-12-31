@@ -29,7 +29,12 @@ class Server:
 def load_servers(path: Path | None) -> list[Server]:
     if path is None:
         return []
-    return parse_servers(json.loads(path.read_text()))
+    try:
+        return parse_servers(json.loads(path.read_text()))
+    except json.JSONDecodeError as error:
+        raise ValueError(f"{path}:{error.lineno}:{error.colno}: {error.msg}") from error
+    except ValueError as error:  # Includes invalid UTF-8 and invalid server entries.
+        raise ValueError(f"{path}: {error}") from error
 
 
 def parse_servers(data):

@@ -13,6 +13,8 @@ Looked up in this order, a later entry replacing an earlier one of the same name
 import re
 from pathlib import Path
 
+from .skills import front_matter
+
 NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
 BUILTIN = {
     "init": ("Write an AGENTS.md for this repository",
@@ -32,7 +34,7 @@ def command_dirs(workspace, config_path=None):
     directories = []
     if config_path is not None:
         directories.append(Path(config_path).parent / "commands")
-    for base in dict.fromkeys([Path(workspace), git_root(Path(workspace))]):
+    for base in dict.fromkeys([git_root(Path(workspace)), Path(workspace)]):
         if base is not None:
             directories.append(base / ".logician" / "commands")
     return directories
@@ -100,29 +102,12 @@ def available(workspace, config_path=None, skills=(), taken=()):
                   key=lambda command: command["name"])
 
 
-def front_matter(text):
-    """The small scalar subset used for a command description."""
-    lines = text.lstrip("\ufeff").splitlines()
-    if not lines or lines[0].strip() != "---":
-        return {}
-    end = next((index for index, line in enumerate(lines[1:], 1)
-                if line.strip() in {"---", "..."}), None)
-    if end is None:
-        return {}
-    fields = {}
-    for line in lines[1:end]:
-        match = re.match(r"^description:\s*(.*)$", line)
-        if match:
-            fields["description"] = match.group(1).strip()
-    return fields
-
-
 def expand(text, workspace, config_path=None, skills=(), taken=()):
     """The message a `/name words` stands for, or None when no such command is here."""
-    head, _, rest = text.strip().partition(" ")
+    head, *rest = text.split(maxsplit=1) or [""]  # Arguments may start on the next line.
     if not head.startswith("/") or len(head) < 2:
         return None
-    name, arguments = head[1:].lower(), rest.strip()
+    name, arguments = head[1:].lower(), "".join(rest).strip()
     command = next((item for item in available(workspace, config_path, skills, taken)
                     if item["name"] == name), None)
     if command is None:
