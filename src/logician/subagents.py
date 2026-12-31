@@ -99,7 +99,8 @@ class Workspace:
                 return
             if name == "list_files" or not stat.S_ISREG(os.fstat(fd).st_mode):
                 raise ValueError("Expected a directory or regular file")
-            size = min(1024 * 1024, budget)
+            # A search samples each file; reading one file may start anywhere within the whole budget.
+            size = budget if name == "read_file" else min(1024 * 1024, budget)
             raw = os.read(fd, size)
             budget -= len(raw)
             if os.fstat(fd).st_size > len(raw):
