@@ -25,6 +25,7 @@ from .events import JsonlDisplay
 from .images import ImageStore
 from .imageview import KittyImage, block_text
 from .markdown import Markdown
+from .output_preview import read_tail
 from .shell import command_description
 from .themes import code_theme as resolve_code_theme
 from .themes import palette, rich_styles
@@ -55,11 +56,8 @@ def tool_result_view(result, expanded=False, styles=None):
     output = result.get("output", "").rstrip()
     if expanded and result.get("output_path"):
         try:
-            with Path(result["output_path"]).open("rb") as stream:
-                stream.seek(0, 2)
-                size = stream.tell()
-                stream.seek(max(0, size - 1_000_000))
-                output = stream.read(1_000_000).decode(errors="replace").rstrip()
+            size, output = read_tail(Path(result["output_path"]), 1_000_000)
+            output = output.rstrip()
             if size > 1_000_000:
                 parts.append(Text("Showing the last 1 MB; the complete output is in the log file.", style=styles["muted"]))
         except OSError:

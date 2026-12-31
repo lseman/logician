@@ -1,5 +1,6 @@
 """Compact file edit labels and numbered previews of saved unified diffs."""
 
+import codecs
 import re
 from collections import OrderedDict
 from functools import lru_cache
@@ -123,7 +124,7 @@ def _read_diff(path):
             raw = stream.read(65537)
     except OSError:
         return "Saved diff is unavailable; use /diff."
-    text = raw[:65536].decode(errors="replace")
+    text, _ = codecs.utf_8_decode(raw[:65536], "replace", len(raw) <= 65536)
     if len(raw) > 65536:
         text += "\n… Preview truncated; full diff: " + str(path)
     return text

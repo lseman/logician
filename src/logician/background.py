@@ -33,11 +33,11 @@ def save(path, data):
 
 
 def tail(path):
+    # The detached supervisor runs this file directly without package imports.
+    from .output_preview import read_tail
+
     try:
-        with path.open("rb") as stream:
-            size = stream.seek(0, 2)
-            stream.seek(max(0, size - 16384))
-            return size, stream.read(16384).decode(errors="replace")
+        return read_tail(path, 16384)
     except FileNotFoundError:
         return 0, ""
 

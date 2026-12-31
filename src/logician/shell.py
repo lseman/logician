@@ -12,6 +12,7 @@ from pathlib import Path
 
 from . import hooks
 from .background import ACTIVE, BackgroundJobs, signal_group
+from .output_preview import whole_suffix
 
 OUTPUT_LIMIT = 16 * 1024
 
@@ -214,12 +215,7 @@ class Shell:
             if truncated:
                 # Count a code point split by either byte limit as part of the omission.
                 prefix, used = codecs.utf_8_decode(head, "replace", False)
-                start = len(output) - 12288
-                for byte in output[start:start + 3]:
-                    if not 0x80 <= byte <= 0xBF:
-                        break
-                    start += 1
-                tail = output[start:]
+                tail = whole_suffix(output, 12288)
                 omitted = total - used - len(tail)
                 preview = (prefix +
                            f"\n… {omitted} bytes omitted; full output: {log.name} …\n" +
