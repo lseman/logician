@@ -34,7 +34,7 @@ def command_dirs(workspace, config_path=None):
     directories = []
     if config_path is not None:
         directories.append(Path(config_path).parent / "commands")
-    for base in dict.fromkeys([Path(workspace), git_root(Path(workspace))]):
+    for base in dict.fromkeys([git_root(Path(workspace)), Path(workspace)]):
         if base is not None:
             directories.append(base / ".logician" / "commands")
     return directories
