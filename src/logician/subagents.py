@@ -118,7 +118,12 @@ class Workspace:
                     continue
                 else:
                     prefix = ""
-                rows.append(f"{prefix}{number}: {line[:600]}")
+                if len(line) > 600:
+                    # Say so when a row is cut, and keep the text a search found in view.
+                    truncated = True
+                    cut = max(0, line.find(query) - 200) if name == "search_text" else 0
+                    line = ("…" if cut else "") + line[cut:cut + 600] + ("…" if len(line) > cut + 600 else "")
+                rows.append(f"{prefix}{number}: {line}")
                 if len(rows) >= 150:
                     truncated = True
                     break
