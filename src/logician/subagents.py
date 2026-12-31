@@ -106,7 +106,9 @@ class Workspace:
                 truncated = True
             if b"\0" in raw:
                 return
-            for number, line in enumerate(raw.decode(errors="replace").splitlines(), 1):
+            # Only newlines end a line, so numbers match editors, grep and compilers.
+            lines = raw.decode(errors="replace").replace("\r\n", "\n").removesuffix("\n").split("\n")
+            for number, line in enumerate(lines if raw else [], 1):
                 if name == "search_text":
                     if query not in line:
                         continue
