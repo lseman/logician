@@ -13,6 +13,8 @@ Looked up in this order, a later entry replacing an earlier one of the same name
 import re
 from pathlib import Path
 
+from .skills import front_matter
+
 NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
 BUILTIN = {
     "init": ("Write an AGENTS.md for this repository",
@@ -98,23 +100,6 @@ def available(workspace, config_path=None, skills=(), taken=()):
     gone = {name.lstrip("/").lower() for name in taken}
     return sorted((command for command in found.values() if command["name"] not in gone),
                   key=lambda command: command["name"])
-
-
-def front_matter(text):
-    """The small scalar subset used for a command description."""
-    lines = text.lstrip("\ufeff").splitlines()
-    if not lines or lines[0].strip() != "---":
-        return {}
-    end = next((index for index, line in enumerate(lines[1:], 1)
-                if line.strip() in {"---", "..."}), None)
-    if end is None:
-        return {}
-    fields = {}
-    for line in lines[1:end]:
-        match = re.match(r"^description:\s*(.*)$", line)
-        if match:
-            fields["description"] = match.group(1).strip()
-    return fields
 
 
 def expand(text, workspace, config_path=None, skills=(), taken=()):
