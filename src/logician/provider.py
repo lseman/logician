@@ -19,6 +19,28 @@ from .legroom import load as load_legroom
 from .messages import AssistantMessage, ToolCall
 
 
+def join_surrogates(text):
+    """Combine UTF-16 halves into characters; replace any half left alone, since it cannot be encoded."""
+    if not re.search("[\ud800-\udfff]", text):
+        return text
+    return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
+
+
+@dataclass(slots=True)
+class _StreamingText:
+    """Text deltas from servers that may split an emoji's UTF-16 pair between two events."""
+    parts: list[str] = field(default_factory=list)
+    pending: str = ""
+
+    def feed(self, text, *, final=False):
+        text, self.pending = self.pending + text, ""
+        if not final and "\ud800" <= text[-1:] <= "\udbff":
+            text, self.pending = text[:-1], text[-1]
+        text = join_surrogates(text)
+        self.parts.append(text)
+        return text
+
+
 @dataclass(slots=True)
 class _StreamingCall:
     id: str = ""
@@ -27,7 +49,7 @@ class _StreamingCall:
 
     def finish(self) -> ToolCall:
         return {"id": self.id, "type": "function",
-                "function": {"name": self.name, "arguments": "".join(self.arguments)}}
+                "function": {"name": self.name, "arguments": join_surrogates("".join(self.arguments))}}
 
 
 class RequestError(RuntimeError):
@@ -327,7 +349,7 @@ class Provider:
             payload["reasoning_effort"] = self.reasoning_effort
         if tools:
             payload["tools"] = tools
-        content, reasoning = [], []
+        content, reasoning = _StreamingText(), _StreamingText()
         calls: dict[int, _StreamingCall] = {}
         finish, done = None, False
         async with self._response(payload, emit) as response:
@@ -362,13 +384,13 @@ class Provider:
                     if thought := delta.get("reasoning_content") or delta.get("reasoning"):
                         if not isinstance(thought, str):
                             raise ValueError("reasoning content must be text")
-                        reasoning.append(thought)
-                        emit("reasoning", text=thought)
+                        if thought := reasoning.feed(thought):
+                            emit("reasoning", text=thought)
                     if text := delta.get("content"):
                         if not isinstance(text, str):
                             raise ValueError("content must be text")
-                        content.append(text)
-                        emit("text", text=text)
+                        if text := content.feed(text):
+                            emit("text", text=text)
                     for fragment in delta.get("tool_calls") or []:
                         self._merge(calls, fragment)
                 except (ValueError, TypeError, KeyError, AttributeError) as error:
@@ -377,9 +399,12 @@ class Provider:
             reason = finish if done else "connection ended before [DONE]"
             raise RuntimeError(f"Incomplete model response ({reason}). The response was not retried; "
                                "check the server and send another message to continue.")
-        message: AssistantMessage = {"role": "assistant", "content": "".join(content) or None}
-        if reasoning:
-            message["reasoning_content"] = "".join(reasoning)
+        for event, stream in (("reasoning", reasoning), ("text", content)):
+            if stream.pending:
+                emit(event, text=stream.feed("", final=True))
+        message: AssistantMessage = {"role": "assistant", "content": "".join(content.parts) or None}
+        if reasoning.parts:
+            message["reasoning_content"] = "".join(reasoning.parts)
         if calls:
             message["tool_calls"] = [calls[index].finish() for index in sorted(calls)]
             ids = [call["id"] for call in message["tool_calls"]]
