@@ -8,6 +8,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import tempfile
 from dataclasses import replace
 from pathlib import Path
 
@@ -92,19 +93,21 @@ async def copy_text(text, output):
     command = next((args for args in candidates
                     if shutil.which(args[0])), None)
     if command:
-        process = await asyncio.create_subprocess_exec(
-            *command, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        try:
-            _stdout, stderr = await asyncio.wait_for(process.communicate(text.encode()), 3)
-        except BaseException:
-            if process.returncode is None:
-                process.kill()
-            await process.wait()
-            raise
-        if process.returncode:
-            raise ValueError("Clipboard program failed: " + stderr.decode(errors="replace"))
+        # A file, not a pipe: wl-copy and xclip leave a child serving the clipboard that keeps stderr open.
+        with tempfile.TemporaryFile() as stderr:
+            process = await asyncio.create_subprocess_exec(
+                *command, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.DEVNULL, stderr=stderr,
+            )
+            try:
+                await asyncio.wait_for(process.communicate(text.encode()), 3)
+            except BaseException:
+                if process.returncode is None:
+                    process.kill()
+                await process.wait()
+                raise
+            if process.returncode:
+                stderr.seek(0)
+                raise ValueError("Clipboard program failed: " + stderr.read(4096).decode(errors="replace").strip())
         return "Copied to clipboard."
     encoded = base64.b64encode(text.encode()).decode()
     output.write_raw(f"\x1b]52;c;{encoded}\x07")
