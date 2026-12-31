@@ -257,3 +257,51 @@ def test_undo_waits_for_live_tasks_but_recovers_from_abandoned_lease(review, tmp
         review.undo(first["id"])
     other._leases.pop(task["id"]).close()  # Simulate a crashed process.
     assert review.undo(first["id"]) == ["a"]
+
+
+@pytest.mark.parametrize("operation", ["symlink", "replace"])
+def test_failed_link_restore_preserves_current_link(review, monkeypatch, operation):
+    link = review.workspace / "link"
+    link.symlink_to("original")
+    checkpoint = review.start()
+    link.unlink()
+    link.symlink_to("current")
+    review.finish(checkpoint)
+    contents = set(review.workspace.iterdir())
+
+    def fail(*args, **kwargs):
+        raise OSError("injected failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("os." + operation, fail)
+        with pytest.raises(OSError, match="injected failure"):
+            review.undo()
+    assert set(review.workspace.iterdir()) == contents
+    assert str(link.readlink()) == "current"
+    review.undo()
+    assert str(link.readlink()) == "original"
+
+
+@pytest.mark.parametrize("side", ["before", "after"])
+def test_diff_rejects_corrupt_object(review, side):
+    path = review.workspace / "notes"
+    path.write_text("original")
+    checkpoint = review.start()
+    path.write_text("updated")
+    review.finish(checkpoint)
+    digest = checkpoint[side]["files"]["notes"]["hash"]
+    (review.objects / digest).write_text("incorrect")
+    with pytest.raises(ValueError, match="Corrupt backup.*notes"):
+        review.diff()
+
+
+@pytest.mark.parametrize("external", [False, True])
+def test_skipped_files_never_enter_object_store(review, monkeypatch, external):
+    monkeypatch.setattr("logician.review.TOTAL_LIMIT", 5)
+    paths = [review.workspace / name for name in ("a", "b", "c")]
+    for path, data in zip(paths, ("abcd", "ef", "g")):
+        path.write_text(data)
+    for _ in range(2):
+        snapshot = review.capture_paths(paths) if external else review.capture()
+        assert snapshot["skipped"] == [str(paths[1]) if external else "b"]
+        assert {p.read_text() for p in review.objects.iterdir()} == {"abcd", "g"}

@@ -605,13 +605,13 @@ async def test_exit_offers_the_resume_command(tmp_path, monkeypatch):
     import io
 
     from rich.console import Console
+    from test_runtime import ScriptedProvider
 
+    from logician import ui
     from logician.agent import Agent
     from logician.config import Config
     from logician.session import Session
     from logician.shell import Shell
-    from logician import ui
-    from test_runtime import ScriptedProvider
 
     config = Config("test", "http://local/v1", "local", tmp_path, tmp_path / "state", checkpoints=False)
     stream = io.StringIO()

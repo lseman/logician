@@ -488,8 +488,10 @@ to saved previews. Cleanup leaves journals, trash and images intact.
 
 The same command removes undo checkpoints older than that age, plus stored file
 copies that no remaining checkpoint uses. `/undo` and `/diff` no longer reach tasks
-whose checkpoints were removed. Snapshots are skipped while any task is active, and
-nothing is removed from them if a checkpoint cannot be read.
+whose checkpoints were removed. Snapshots are skipped while any task is active.
+Both preview and apply validate all checkpoint records, including expired ones,
+before removing any snapshots. An unreadable record stops snapshot cleanup.
+Shell logs are processed separately, before this check.
 
 ## Your own shell commands
 
@@ -531,8 +533,8 @@ so it steers, queues, and carries draft images like any other message.
 
 Two commands come with Logician: `/init` writes or improves this repository's
 `AGENTS.md`, and `/review` reviews the uncommitted changes without editing them.
-Every discovered skill is also callable by name as `/skill-name task`; it tells
-the model to read that skill first and follow it. `/refresh` reloads the command
+Every discovered skill is also callable by name as `$skill-name task` or
+`/skill-name task`; it tells the model to read that skill first and follow it. `/refresh` reloads the command
 list after you add or edit a file.
 
 ## Lifecycle hooks
@@ -893,6 +895,18 @@ Existing checkpoints from the earlier per-session layout remain readable when
 resuming their session. Checkpoints are disabled when the workspace is your home
 directory.
 
+Changing ignore rules or force-adding an ignored file can make an existing file
+look new. At task start, Logician keeps up to 1 MiB of ignored path names in
+memory. It saves only the names of uncertain changes alongside the snapshots.
+If the scan fails or exceeds the limit, or an older checkpoint lacks this
+information, Logician cannot verify apparent additions. `/diff` marks uncertain
+changes and `/undo` refuses the whole task before writing any files.
+
+If a task record is damaged, `/diff list` identifies it and lists the readable
+tasks. Use `/diff TASK_ID` to inspect an intact task. Automatic selection and
+undo stay blocked while a task record is unreadable. Undo also checks the
+optional `current.json` copy before restoring files.
+
 Review covers tracked and nonignored files within the workspace, with a 2 MiB
 per-file limit, approximately 32 MiB per snapshot, and at most 5,000 files. Runtime
 state, settings, caches, and generated indexes are excluded, and skipped files are reported by
@@ -925,10 +939,11 @@ with bash on demand. Longer descriptions remain available in `/skills`.
 $python-implementation Fix the parser and verify it
 ```
 
-Name skills anywhere in a message with `/NAME`, for example
-`Fix the parser with /python-implementation, then check it with /code-review`.
-Typing `/` after a space offers matching skills; Tab picks one and Enter closes the
-menu without sending. Paths and Markdown code are left alone.
+Name skills anywhere in a message with `$NAME` or `/NAME`, for example
+`Fix the parser with $python-implementation, then check it with /code-review`.
+Typing `$` or `/` after a space, or at the start of a message, offers matching
+skills; Tab picks one and Enter closes the menu without sending. Paths and
+Markdown code are left alone.
 
 Explicit `/skill NAME [task]`, `$NAME` and mid-message `/NAME` invocations load the full instructions
 into that user message and preserve them in the session journal. The skill's

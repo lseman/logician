@@ -9,6 +9,9 @@ from pathlib import Path
 
 # A skill named inside a message, as `/name`. Paths such as /usr/bin or /notes.md are not names.
 INLINE = re.compile(r"(?<!\S)/([a-z0-9][a-z0-9_-]*)(?![\w/-]|\.\w)", re.IGNORECASE)
+# The same skill named with a dollar sign, as codex does: `$name`. Shell variables and prices such as
+# `$VAR` and `$5` never name a skill that exists, so they are simply not matched below.
+MENTION = re.compile(r"(?<![\w$])\$([a-z0-9][a-z0-9_-]*)(?![\w.-])", re.IGNORECASE)
 CODE = re.compile(r"^[ \t]*(?P<fence>`{3,}|~{3,}).*?(?:^[ \t]*(?P=fence)[`~]*[ \t]*$|\Z)"
                   r"|(?<!`)(?P<ticks>`+)(?!`)(?:[^\n]*?(?<!`)(?P=ticks)(?!`)|[^\n]*)", re.MULTILINE | re.DOTALL)
 
@@ -19,7 +22,8 @@ def prose(text):
 
 
 def inline_names(text):
-    return [name.casefold() for name in INLINE.findall(prose(text))]
+    text = prose(text)
+    return [name.casefold() for name in INLINE.findall(text) + MENTION.findall(text)]
 
 
 @dataclass(frozen=True)

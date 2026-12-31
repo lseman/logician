@@ -99,6 +99,23 @@ def test_damaged_cached_row_is_repaired_from_journal(tmp_path):
         db.close()
 
 
+def test_invalid_timestamps_do_not_hide_healthy_sessions(tmp_path):
+    healthy = save(tmp_path, "healthy")
+    damaged = {}
+    for timestamp in (None, 42):
+        path = save(tmp_path, "damaged").path
+        with path.open("a") as stream:
+            print(json.dumps({"type": "messages", "at": timestamp, "messages": []}), file=stream)
+        damaged[path] = path.read_bytes()
+
+    for _ in range(2):
+        assert Session.latest(tmp_path, tmp_path) == healthy.id
+        assert [item["id"] for item in Session.list(tmp_path, tmp_path)] == [healthy.id]
+    healthy.path.unlink()
+    assert Session.list(tmp_path, tmp_path) == []
+    assert all(path.read_bytes() == data for path, data in damaged.items())
+
+
 def test_invalid_activity_cannot_win_continuation(tmp_path):
     healthy = save(tmp_path, "healthy")
     damaged = save(tmp_path, "damaged")

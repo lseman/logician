@@ -280,3 +280,43 @@ async def test_large_search_cancels_stale_results_and_releases_journals(tmp_path
             release.set()
         pipe.send_text("\x15")
         await until(lambda: len(panel.matches) == 12)
+
+
+@pytest.mark.parametrize("count", [1, 12])
+async def test_extending_search_finds_new_replies(tmp_path, count):
+    for i in range(count - 1):
+        saved(tmp_path, f"entry {i}")
+    current = Session(tmp_path, tmp_path)
+    try:
+        current.append([{"role": "user", "content": "hello"}])
+        async with sidebar(tmp_path, current) as (screen, panel, pipe, _):
+            screen.open_sessions()
+            pipe.send_text("zebra")
+            await until(lambda: panel.field.text == "zebra" and panel._search_task is None)
+            assert not panel.matches
+            current.append([{"role": "assistant", "content": "zebras"}])
+            pipe.send_text("s")
+            await until(lambda: panel.field.text == "zebras" and panel._search_task is None)
+            assert [item["id"] for item in panel.matches] == [current.id]
+    finally:
+        current.close()
+
+
+async def test_single_large_journal_search_runs_off_ui_thread(tmp_path, monkeypatch):
+    import threading
+
+    saved(tmp_path, "x" * 600_000)
+    threads = []
+    original = Session.search_text
+
+    def observe(*args):
+        threads.append(threading.get_ident())
+        return original(*args)
+
+    monkeypatch.setattr(Session, "search_text", staticmethod(observe))
+    async with sidebar(tmp_path, None) as (screen, panel, pipe, _):
+        screen.open_sessions()
+        pipe.send_text("absent")
+        await until(lambda: panel.field.text == "absent" and panel._search_task is None)
+        assert threads and threading.get_ident() not in threads
+        assert not panel.matches

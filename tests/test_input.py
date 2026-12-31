@@ -252,6 +252,23 @@ def test_only_skills_complete_inside_a_message(tmp_path):
     assert "/model" in names("/mod")
 
 
+def test_skills_also_complete_with_a_dollar_sign(tmp_path):
+    offered = [("pdf", "Read PDFs"), ("web-pdf", "Fetch"), ("docs", "Write")]
+    completer = CommandCompleter(COMMANDS, tmp_path, lambda text: [] if text.startswith("!") else offered)
+
+    def names(text):
+        return [item.text for item in completer.get_completions(Document(text), CompleteEvent())]
+
+    assert names("$") == ["$pdf", "$web-pdf", "$docs"]
+    assert names("$PD") == ["$pdf"]
+    assert names("use $") == ["$pdf", "$web-pdf", "$docs"]
+    assert names("use $pdf and $") == ["$web-pdf", "$docs"]
+    assert names("line\n$do") == ["$docs"]
+    assert names("$mod") == []  # the leading branch offers skills only, not Logician commands
+    for text in ("use `$pd", "```\n$pd", "$5 for lunch", "echo $HOME", "!ls $pd", "cost $$pd"):
+        assert not names(text), text
+
+
 async def test_cancel_discards_collapsed_paste(tmp_path):
     submitted = []
     with create_pipe_input() as pipe:

@@ -18,8 +18,49 @@ from uuid import uuid4
 
 FILE_LIMIT = 2 * 1024 * 1024
 TOTAL_LIMIT = 32 * 1024 * 1024
+IGNORED_LIMIT = 1024 * 1024  # Bytes of NUL-separated names, only held during the task.
 CACHES = {".git", ".gitnexus", ".codegraph", ".venv", "venv", "node_modules",
           "__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache"}
+
+
+def _names(value):
+    return isinstance(value, list) and all(isinstance(name, str) for name in value)
+
+
+def _validate_snapshot(snapshot):
+    if not _names(snapshot["skipped"]):
+        raise ValueError("Invalid skipped paths")
+    for entry in snapshot["files"].values():
+        if type(entry["mode"]) is not int or not 0 <= entry["mode"] <= 0o7777:
+            raise ValueError("Invalid mode")
+        if entry["kind"] == "file":
+            if not re.fullmatch(r"[0-9a-f]{64}", entry["hash"]):
+                raise ValueError("Invalid object ID")
+        elif (entry["kind"] != "symlink" or not isinstance(entry["target"], str)
+              or not entry["target"] or "\0" in entry["target"]):
+            raise ValueError("Invalid checkpoint entry")
+
+
+def read_checkpoint(path):
+    """Use the same integrity checks for review, restoration and collection."""
+    try:
+        item = json.loads(path.read_text())
+        if not re.fullmatch(r"[0-9a-f]{32}", item["id"]) or (
+            path.name != "current.json" and path.stem != item["id"]
+        ):
+            raise ValueError("Invalid checkpoint ID")
+        if (type(item["undone"]) is not bool or type(item.get("started", 0)) is not int
+                or type(item.get("overlap", False)) is not bool
+                or not isinstance(item.get("workspace", ""), str)
+                or not isinstance(item.get("title", ""), str)
+                or not _names(item.get("unverified", []))):
+            raise ValueError("Invalid checkpoint metadata")
+        _validate_snapshot(item["before"])
+        if item["after"] is not None:
+            _validate_snapshot(item["after"])
+        return item
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as error:
+        raise ValueError(f"Unreadable checkpoint {path}") from error
 
 
 @contextmanager
@@ -37,6 +78,7 @@ class Review:
         self.session_id = session_id
         self._leases = {}
         self._stores = {}
+        self._ignored = {}
         self.root = state_dir / "checkpoints"
         key = hashlib.sha256(os.fsencode(self.workspace)).hexdigest()[:24]
         self.directory = state_dir / "checkpoints" / "workspaces" / key
@@ -74,7 +116,7 @@ class Review:
             raise ValueError("Runtime state is excluded from checkpoints")
         return path
 
-    def _entry(self, path, *, store=False):
+    def _entry(self, path, *, remaining=None):
         if not path.exists() and not path.is_symlink():
             return None
         info = path.lstat()
@@ -83,11 +125,15 @@ class Review:
             return {"kind": "symlink", "target": os.readlink(path), "mode": mode}
         if not stat.S_ISREG(info.st_mode):
             raise ValueError("Only regular files and symlinks are checkpointed")
-        if info.st_size > FILE_LIMIT:
+        limit = FILE_LIMIT if remaining is None else min(FILE_LIMIT, remaining)
+        if info.st_size > limit:
             raise ValueError("File exceeds checkpoint limit")
-        data = path.read_bytes()
+        with path.open("rb") as stream:
+            data = stream.read(limit + 1)
+        if len(data) > limit:
+            raise ValueError("File grew beyond checkpoint limit")
         digest = hashlib.sha256(data).hexdigest()
-        if store:
+        if remaining is not None:
             self.objects.mkdir(parents=True, exist_ok=True, mode=0o700)
             target = self.objects / digest
             if not target.exists():
@@ -95,7 +141,7 @@ class Review:
                     output.write(data)
         return {"kind": "file", "hash": digest, "mode": mode, "size": len(data)}
 
-    def capture(self):
+    def _git_command(self):
         if self.in_git:
             command = ["git", "-c", "core.fsmonitor=false", "-C", str(self.workspace)]
         else:
@@ -107,7 +153,29 @@ class Review:
                 subprocess.run(["git", "init", "--bare", "--quiet", str(repository)],
                                check=True, capture_output=True)
             command = ["git", "--git-dir", str(repository), "--work-tree", str(self.workspace)]
-        result = subprocess.run([*command, "ls-files", "-c", "-o", "--exclude-standard", "-z"],
+        return command
+
+    def _ignored_paths(self):
+        """An absent snapshot entry alone cannot prove a file is new."""
+        try:
+            command = [*self._git_command(), "ls-files", "-o", "-i", "--directory",
+                       "--exclude-standard", "-z"]
+            # Git can warn about unreadable directories even when it exits successfully.
+            with tempfile.TemporaryFile() as errors, subprocess.Popen(
+                command, stdout=subprocess.PIPE, stderr=errors
+            ) as process:
+                data = process.stdout.read(IGNORED_LIMIT + 1)
+                if len(data) > IGNORED_LIMIT:
+                    process.kill()
+                    return None
+                if process.wait() or errors.tell() or (data and not data.endswith(b"\0")):
+                    return None
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return {os.fsdecode(name).rstrip("/") for name in data.split(b"\0") if name}
+
+    def capture(self):
+        result = subprocess.run([*self._git_command(), "ls-files", "-c", "-o", "--exclude-standard", "-z"],
                                 capture_output=True, check=True)
         files, skipped, total = {}, [], 0
         names = sorted(set(os.fsdecode(result.stdout).split("\0")) - {""})
@@ -116,10 +184,8 @@ class Review:
                 path = self._path(name)
                 if total >= TOTAL_LIMIT or len(files) >= 5000:
                     raise ValueError("Checkpoint budget exhausted")
-                entry = self._entry(path, store=True)
+                entry = self._entry(path, remaining=TOTAL_LIMIT - total)
                 if entry is not None:
-                    if total + entry.get("size", 0) > TOTAL_LIMIT:
-                        raise ValueError("Checkpoint budget exhausted")
                     files[name] = entry
                     total += entry.get("size", 0)
             except (ValueError, OSError):
@@ -169,10 +235,8 @@ class Review:
             try:
                 if total >= TOTAL_LIMIT or len(files) >= 5000:
                     raise ValueError("Checkpoint budget exhausted")
-                entry = self._entry(path, store=True)
+                entry = self._entry(path, remaining=TOTAL_LIMIT - total)
                 if entry is not None:
-                    if total + entry.get("size", 0) > TOTAL_LIMIT:
-                        raise ValueError("Checkpoint budget exhausted")
                     files[name] = entry
                     total += entry.get("size", 0)
             except (ValueError, OSError):
@@ -242,6 +306,7 @@ class Review:
                           "overlap": overlap, "workspace": str(self.workspace), "session_id": self.session_id}
             self._save(self.directory / (task + ".json"), checkpoint)
             self._save(self.directory / "current.json", checkpoint)
+            self._ignored[task] = self._ignored_paths()
             return checkpoint
         except BaseException:
             self._leases.pop(task).close()
@@ -253,31 +318,69 @@ class Review:
             return
         task = checkpoint["id"]
         with self._stores.pop(task), self._leases.pop(task) as lease:
+            ignored = self._ignored.pop(task, None)
             checkpoint["after"] = self.capture()
+            checkpoint["unverified"] = self._visibility_changes(checkpoint, ignored)
             with self._workspace_lock():
                 checkpoint["overlap"] |= bool(lease.read(1))
                 self._save(self.directory / (task + ".json"), checkpoint)
                 self._save(self.directory / "current.json", checkpoint)
                 Path(lease.name).unlink()
 
-    def history(self):
+    def _visibility_changes(self, checkpoint, ignored):
+        """Distinguish actual additions/deletions from changes in Git visibility."""
+        uncertain = []
+        for name in self.changed(checkpoint):
+            if name not in checkpoint["before"]["files"]:
+                if ignored is None or name in ignored or any(str(p) in ignored for p in Path(name).parents):
+                    uncertain.append(name)
+            elif name not in checkpoint["after"]["files"]:
+                try:
+                    self._path(name).lstat()
+                except FileNotFoundError:
+                    continue
+                except (OSError, ValueError):
+                    pass  # Cannot establish that the path disappeared.
+                uncertain.append(name)
+        return uncertain
+
+    @staticmethod
+    def _unverified(checkpoint):
+        if "unverified" in checkpoint:
+            return set(checkpoint["unverified"])
+        # Older checkpoints did not record whether apparent additions were ignored.
+        return checkpoint["after"]["files"].keys() - checkpoint["before"]["files"].keys()
+
+    def history(self, *, unreadable=None):
         saved = {}
         for directory in (self.legacy_directory, self.directory):
             for path in directory.glob("*.json"):
                 if path.name == "current.json":
                     continue
-                item = json.loads(path.read_text())
+                try:
+                    item = read_checkpoint(path)
+                except ValueError:
+                    if unreadable is not None:
+                        unreadable.append(path)
+                    continue
                 if item.get("workspace", str(self.workspace)) == str(self.workspace):
                     saved[item["id"]] = item
         return sorted(saved.values(), key=lambda item: item.get("started", 0), reverse=True)
 
-    def latest(self, task_id=None):
+    def latest(self, task_id=None, *, warnings=None):
         if not self.available:
             raise ValueError("Undo needs Git installed and is disabled in your home directory")
-        saved = self.history()
+        if task_id is not None and not re.fullmatch(r"[0-9a-f]{1,32}", task_id):
+            raise ValueError("Invalid task checkpoint ID")
+        unreadable = []
+        saved = self.history(unreadable=unreadable)
+        if unreadable:
+            # Only an explicit read-only lookup may bypass unrelated damaged records.
+            message = "\n".join(f"Unreadable checkpoint: {path}" for path in unreadable)
+            if warnings is None or not task_id or any(p.stem.startswith(task_id) for p in unreadable):
+                raise ValueError(message)
+            warnings.append(message)
         if task_id is not None:
-            if not re.fullmatch(r"[0-9a-f]{1,32}", task_id):
-                raise ValueError("Invalid task checkpoint ID")
             matches = [item for item in saved if item["id"].startswith(task_id)]
             if len(matches) != 1:
                 raise ValueError("Task checkpoint ID is missing or ambiguous")
@@ -298,12 +401,40 @@ class Review:
         return sorted(name for name in set(before["files"]) | set(after["files"])
                       if name not in skipped and before["files"].get(name) != after["files"].get(name))
 
-    def _text(self, entry):
+    def _backup(self, name, entry):
+        digest = entry["hash"]
+        data = (self.objects / digest).read_bytes()
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise ValueError(f"Corrupt backup for {name}")
+        return data
+
+    def _text(self, name, entry):
         if entry is None:
             return ""
         if entry["kind"] == "symlink":
             return "symlink: " + entry["target"] + "\n"
-        return (self.objects / entry["hash"]).read_bytes().decode("utf-8")
+        return self._backup(name, entry).decode("utf-8")
+
+    def _format_change(self, name, old, new):
+        change = {"path": name, "kind": "added" if old is None else "deleted" if new is None else "edited"}
+        try:
+            old_text, new_text = self._text(name, old), self._text(name, new)
+            if "\0" in old_text or "\0" in new_text:
+                raise UnicodeError("Binary content")
+            old_lines, new_lines = old_text.splitlines(keepends=True), new_text.splitlines(keepends=True)
+            diff = list(difflib.unified_diff(old_lines, new_lines, fromfile="before/" + name,
+                                           tofile="after/" + name))
+            change["added"] = sum(line.startswith("+") for line in diff[2:])
+            change["removed"] = sum(line.startswith("-") for line in diff[2:])
+            text = "".join(line if line.endswith("\n") else line + "\n\\ No newline at end of file\n"
+                           for line in diff)
+            if not text:
+                text = (f"{change['kind'].capitalize()} empty file: {name}\n" if old is None or new is None
+                        else f"Mode/type change: {name}\n")
+        except UnicodeError:
+            text = f"Binary change: {name}\n"
+            change["binary"] = True
+        return change, text
 
     def file_changes(self, before, after, output_dir):
         """Describe a command's observed delta, preserving its exact diff for later display."""
@@ -311,24 +442,7 @@ class Review:
         checkpoint = {"before": before, "after": after}
         for name in self.changed(checkpoint):
             old, new = before["files"].get(name), after["files"].get(name)
-            change = {"path": name, "kind": "added" if old is None else "deleted" if new is None else "edited"}
-            try:
-                old_text, new_text = self._text(old), self._text(new)
-                if "\0" in old_text or "\0" in new_text:
-                    raise UnicodeError("Binary content")
-                old_lines, new_lines = old_text.splitlines(keepends=True), new_text.splitlines(keepends=True)
-                diff = list(difflib.unified_diff(old_lines, new_lines, fromfile="before/" + name,
-                                               tofile="after/" + name))
-                change["added"] = sum(line.startswith("+") for line in diff[2:])
-                change["removed"] = sum(line.startswith("-") for line in diff[2:])
-                text = "".join(line if line.endswith("\n") else line + "\n\\ No newline at end of file\n"
-                               for line in diff)
-                if not text:
-                    text = (f"{change['kind'].capitalize()} empty file: {name}\n" if old is None or new is None
-                            else f"Mode/type change: {name}\n")
-            except UnicodeError:
-                text = f"Binary change: {name}\n"
-                change["binary"] = True
+            change, text = self._format_change(name, old, new)
             output_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
             path = output_dir / (hashlib.sha256(text.encode()).hexdigest() + ".diff")
             with path.open("w", encoding="utf-8") as stream:
@@ -339,25 +453,24 @@ class Review:
         return changes
 
     def diff(self, task_id=None):
-        checkpoint = self.latest(task_id)
+        warnings, parts = [], []
+        checkpoint = self.latest(task_id, warnings=warnings)
         if checkpoint["undone"]:
-            return "The last task was already undone."
-        parts = []
+            return "\n".join([*warnings, "The last task was already undone."])
+        uncertain = self._unverified(checkpoint)
         for name in self.changed(checkpoint):
             before = checkpoint["before"]["files"].get(name)
             after = checkpoint["after"]["files"].get(name)
-            try:
-                text = "".join(difflib.unified_diff(
-                    self._text(before).splitlines(keepends=True), self._text(after).splitlines(keepends=True),
-                    fromfile="before/" + name, tofile="after/" + name,
-                ))
-                parts.append(text or f"Mode/type change: {name}\n")
-            except UnicodeError:
-                parts.append(f"Binary change: {name}\n")
+            if name in uncertain:
+                parts.append(f"Unverified creation or deletion: {name} (undo unavailable)\n")
+                if "unverified" in checkpoint:
+                    continue
+            _, text = self._format_change(name, before, after)
+            parts.append(text)
         skipped = set(checkpoint["before"]["skipped"]) | set(checkpoint["after"]["skipped"])
         if skipped:
             parts.append(f"\n{len(skipped)} excluded or oversized files were not checkpointed.\n")
-        return "\n".join(parts) or "No file changes in the last task."
+        return "\n".join(warnings + (parts or ["No file changes in the last task."]))
 
     def undo(self, task_id=None):
         with store_lock(self.root), self._workspace_lock():
@@ -371,7 +484,13 @@ class Review:
             raise ValueError("Undo refused: overlapping tasks in this workspace. Review /diff " + checkpoint["id"])
         if checkpoint["undone"]:
             raise ValueError("The last task was already undone")
+        current = self.directory / "current.json"
+        update_current = current.exists() and read_checkpoint(current)["id"] == checkpoint["id"]
         names = self.changed(checkpoint)
+        uncertain = self._unverified(checkpoint).intersection(names)
+        if uncertain:
+            raise ValueError("Undo refused: cannot verify file creation or deletion: "
+                             + ", ".join(sorted(uncertain)))
         conflicts = []
         for name in names:
             try:
@@ -386,8 +505,9 @@ class Review:
                             break
                         parent = parent.parent
                 if before and before["kind"] == "file":
-                    data = (self.objects / before["hash"]).read_bytes()
-                    if hashlib.sha256(data).hexdigest() != before["hash"]:
+                    try:
+                        self._backup(name, before)
+                    except ValueError:
                         conflicts.append(name + " (corrupt backup)")
             except (OSError, ValueError):
                 conflicts.append(name)
@@ -402,17 +522,21 @@ class Review:
                 continue
             path.parent.mkdir(parents=True, exist_ok=True)
             if before["kind"] == "symlink":
-                path.unlink(missing_ok=True)
-                path.symlink_to(before["target"])
+                temporary = path.parent / (".logician-" + uuid4().hex)
+                temporary.symlink_to(before["target"])
             else:
+                data = self._backup(name, before)
                 with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as output:
-                    output.write((self.objects / before["hash"]).read_bytes())
-                    temporary = output.name
+                    output.write(data)
+                    temporary = Path(output.name)
                 os.chmod(temporary, before["mode"])
+            try:
                 os.replace(temporary, path)
+            except OSError:
+                temporary.unlink(missing_ok=True)
+                raise
         checkpoint["undone"] = True
         self._save(self.directory / (checkpoint["id"] + ".json"), checkpoint)
-        current = self.directory / "current.json"
-        if current.exists() and json.loads(current.read_text())["id"] == checkpoint["id"]:
+        if update_current:
             self._save(current, checkpoint)
         return names

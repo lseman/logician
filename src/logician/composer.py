@@ -146,15 +146,22 @@ class CommandCompleter(Completer):
                                             for word in words)]
             for command, description in matches:
                 yield Completion(command, start_position=-len(text), display_meta=description)
-        elif self.inline_skills and (match := re.search(r"\s(/[A-Za-z0-9_-]*)$", prose(text))):
+        elif text.startswith("$") and not any(character.isspace() for character in text) and self.inline_skills:
+            # A message that starts with `$` names a skill directly, the way codex spells `$skill-name`.
+            word = text.casefold()
+            offered = [(name, about) for name, about in self.inline_skills(text)]
+            starts = [item for item in offered if ("$" + item[0].casefold()).startswith(word)]
+            for name, about in starts:
+                yield Completion("$" + name, start_position=-len(text), display_meta=about)
+        elif self.inline_skills and (match := re.search(r"\s([$/][A-Za-z0-9_-]*)$", prose(text))):
             # Inside a message only skills complete, and one already named is not offered again.
             word = match[1].casefold()
             named = inline_names(text[:-len(word)])
             offered = [(name, about) for name, about in self.inline_skills(text) if name.casefold() not in named]
-            starts = [item for item in offered if ("/" + item[0].casefold()).startswith(word)]
+            starts = [item for item in offered if (word[0] + item[0].casefold()).startswith(word)]
             inside = [item for item in offered if item not in starts and word[1:] in item[0].casefold()]
             for name, about in starts + inside:
-                yield Completion("/" + name, start_position=-len(word), display_meta=about)
+                yield Completion(word[0] + name, start_position=-len(word), display_meta=about)
         match = re.search(r'(?:^|\s)@("[^"\n]*|[^\s"]*)$', text)
         if match:
             token = match[1]
@@ -264,7 +271,7 @@ class TerminalScreen:
                  working=None, resume_session=None, current_session=None, inline_skills=None):
         state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.sessions = SessionPanel(state_dir, workspace, current=current_session, resume=resume_session,
-                                     closed=self._sessions_closed)
+                                     closed=self._sessions_closed, app=lambda: self.app)
         history = state_dir / "input-history"
         history.touch(mode=0o600, exist_ok=True)
         self._pastes = DraftPastes()
@@ -332,6 +339,8 @@ class TerminalScreen:
                 mode = "Queue"
             elif text.startswith("/") and not text.startswith("/skill "):
                 mode = "Command"
+            elif re.match(r"\$[A-Za-z0-9]", text):
+                mode = "Skill"
             else:
                 mode = delivery() if delivery else "Send"
             label = f"── {mode} "
@@ -365,7 +374,7 @@ class TerminalScreen:
             elif delivery and delivery() == "Steer":
                 items.append("Alt+Q queue instead")
             elif not text:
-                items.extend(["@ files", "/ commands", "Ctrl+V image", "← sessions"])
+                items.extend(["@ files", "/ commands", "$ skills", "Ctrl+V image", "← sessions"])
             lines = self.input.document.line_count
             if lines > 1:
                 items.append(f"Line {self.input.document.cursor_position_row + 1}/{lines}")

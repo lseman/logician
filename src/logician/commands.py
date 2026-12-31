@@ -31,7 +31,11 @@ from .export import write_html
 from .session import Session
 from .themes import NAMES as THEME_NAMES
 
+ACCOUNT_CLIENTS = {"/chatgpt": "codex", "/claude": "claude"}
+
 COMMANDS = {
+    "/chatgpt": "Open Codex in this workspace using your ChatGPT login · exit to return",
+    "/claude": "Open Claude Code in this workspace using your Claude login · exit to return",
     "/settings": "Browse and change settings",
     "/agents": "Inspect or stop subagents · /agents [ID | stop ID | stop all]",
     "/connection": "Choose a saved model connection for this session",
@@ -69,7 +73,7 @@ COMMANDS = {
     "/exit": "Save and exit",
 }
 
-QUEUED = {"/settings", "/connection", "/context-mode", "/legroom", "/retry", "/refresh", "/resume", "/new", "/rename", "/fork", "/diff", "/undo", "/copy", "/open", "/context", "/recap", "/model", "/effort", "/theme", "/export"}
+QUEUED = {*ACCOUNT_CLIENTS, "/settings", "/connection", "/context-mode", "/legroom", "/retry", "/refresh", "/resume", "/new", "/rename", "/fork", "/diff", "/undo", "/copy", "/open", "/context", "/recap", "/model", "/effort", "/theme", "/export"}
 
 
 def code_blocks(text):
@@ -190,7 +194,23 @@ class UserCommands:
         command, _, argument = text.partition(" ")
         argument = argument.strip()
         agent, console = self.agent, self.display.console
-        if command == "/settings":
+        if command in ACCOUNT_CLIENTS:
+            if argument:
+                raise ValueError(f"Usage: {command}")
+            client = ACCOUNT_CLIENTS[command]
+            executable = shutil.which(client)
+            if not executable:
+                raise ValueError(f"Install {client} and sign in before using {command}")
+            env = os.environ.copy()
+            for key in ("OPENAI_API_KEY", "CODEX_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
+                env.pop(key, None)
+            result = await run_in_terminal(
+                lambda: subprocess.run([executable], cwd=agent.config.workspace, env=env, check=False),
+                in_executor=True,
+            )
+            if result.returncode:
+                raise ValueError(f"{client} exited with status {result.returncode}")
+        elif command == "/settings":
             from .settings_menu import SettingsMenu
 
             await SettingsMenu(self).open(argument)
@@ -305,10 +325,13 @@ class UserCommands:
             if command == "/diff":
                 if argument == "list":
                     table = Table("Task", "Title", "State")
-                    for item in agent.review.history():
+                    unreadable = []
+                    for item in agent.review.history(unreadable=unreadable):
                         state = "undone" if item["undone"] else "complete" if item["after"] else "incomplete"
                         table.add_row(item["id"], Text(item.get("title", "")), state)
                     console.print(table)
+                    for path in unreadable:
+                        console.print(Text(f"Unreadable checkpoint: {path}"))
                 else:
                     console.print(Syntax(agent.review.diff(argument or None), "diff",
                                          background_color="default", word_wrap=True))

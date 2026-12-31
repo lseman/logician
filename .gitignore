@@ -144,3 +144,5 @@ htmlcov/
 # Archify working directories
 .archify/
 .graphician/
+
+.autoimprove

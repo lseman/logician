@@ -16,6 +16,7 @@ from prompt_toolkit.widgets import TextArea
 from .session import Session
 
 PAGE = 10
+INLINE_SEARCH_BYTES = 256 * 1024
 CHROME_ROWS = 9
 PREVIEW_ROWS = 6
 
@@ -36,13 +37,13 @@ def fit_label(text, width):
 class SessionPanel:
     """Typing filters the list; every action keeps the composer's draft and the running task untouched."""
 
-    def __init__(self, state_dir, workspace, *, current, resume, closed):
+    def __init__(self, state_dir, workspace, *, current, resume, closed, app=get_app):
+        self._app = app
         self.state_dir, self.workspace = state_dir, workspace
         self._current, self._resume, self._closed = current, resume, closed
         self.is_open = self.trash = False
         self.items, self.matches = [], []
         self._search_task = None
-        self._matched_term = ""
         self.index, self.shown = 0, PAGE
         self.editing = None
         self.notice = ""
@@ -92,7 +93,6 @@ class SessionPanel:
         return self.visible[self.index] if self.index < len(self.visible) else None
 
     def _load(self):
-        self._matched_term = ""
         self.items = sorted(Session.catalog(self.state_dir, self.workspace, trash=self.trash, previews=True),
                             key=lambda item: item["updated"], reverse=True)
 
@@ -116,10 +116,9 @@ class SessionPanel:
         for start in range(0, len(items), PAGE):
             matches.extend(await asyncio.to_thread(self._matching, items[start:start + PAGE], term))
         self.matches = matches
-        self._matched_term = term
         self._search_task = None
         self.index = min(self.index, max(0, len(self.visible) - 1))
-        get_app().invalidate()
+        self._app().invalidate()
 
     def _filter(self, _=None):
         if self.editing is not None:
@@ -128,18 +127,25 @@ class SessionPanel:
         term = self.field.text.strip().casefold()
         self.index, self.shown, self.notice = 0, PAGE, ""
         if not term:
-            self._matched_term = ""
             self.matches = self.items
             return
-        # Extending a completed query can only narrow its results.
-        items = self.matches if self._matched_term and term.startswith(self._matched_term) else self.items
-        if len(self.items) <= PAGE or not get_app().is_running:
-            self.matches = self._matching(items, term)
-            self._matched_term = term
+        # A running task may have appended a match to a previously excluded journal.
+        app = self._app()
+        if not app.is_running or self._small_search():
+            self.matches = self._matching(self.items, term)
             return
         self.matches = []
-        self._matched_term = ""
-        self._search_task = get_app().create_background_task(self._search(items, term))
+        self._search_task = app.create_background_task(self._search(self.items, term))
+
+    def _small_search(self):
+        if len(self.items) > PAGE:
+            return False
+        root = self.state_dir / "sessions"
+        try:
+            size = sum((root / f"{item['id']}.jsonl").stat().st_size for item in self.items)
+        except OSError:
+            return False
+        return size <= INLINE_SEARCH_BYTES
 
     def _current_id(self):
         session = self._current() if self._current else None

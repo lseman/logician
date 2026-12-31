@@ -286,3 +286,25 @@ def test_saving_new_endpoint_clears_previous_key_binding(tmp_path):
     main([*cmd, 'https://one/v1', '--api-key-env', 'FIRST_KEY'], tmp_path)
     main([*cmd, 'https://two/v1'], tmp_path)
     assert 'api_key_env' not in Settings(path).read()['connections']['test']
+
+
+@pytest.mark.parametrize('command,client', [('/chatgpt', 'codex'), ('/claude', 'claude')])
+async def test_account_client_returns_to_same_session(connected, monkeypatch, command, client):
+    app = connected
+    original = app.agent.session
+    monkeypatch.setenv('OPENAI_API_KEY', 'unused')
+    monkeypatch.setenv('ANTHROPIC_API_KEY', 'unused')
+    monkeypatch.setattr('logician.commands.shutil.which', lambda name: '/bin/' + name)
+    runs = []
+
+    def run(args, **kwargs):
+        runs.append((args, kwargs))
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr('logician.commands.subprocess.run', run)
+    await app.commands.execute(command)
+    (args, options), = runs
+    assert args == ['/bin/' + client]
+    assert options['cwd'] == app.agent.config.workspace
+    assert not {'OPENAI_API_KEY', 'ANTHROPIC_API_KEY'}.intersection(options['env'])
+    assert app.agent.session is original

@@ -2,12 +2,11 @@
 
 import argparse
 import fcntl
-import json
 import re
 import time
 from pathlib import Path
 
-from .review import store_lock
+from .review import read_checkpoint, store_lock
 
 
 def prune(directory, cutoff, apply):
@@ -59,15 +58,15 @@ def prune_checkpoints(root, cutoff, apply):
         # Read everything before deleting anything: an unreadable checkpoint may still name files.
         for directory in directories:
             for path in directory.glob("*.json"):
+                try:
+                    saved = read_checkpoint(path)
+                except ValueError as error:
+                    raise ValueError(f"{error}; no undo snapshots were removed") from error
                 if path.stat().st_mtime < cutoff:
                     expired.append(path)
                     continue
-                try:
-                    saved = json.loads(path.read_text())
-                    used.update(entry["hash"] for side in ("before", "after") if saved[side]
-                                for entry in saved[side]["files"].values() if entry["kind"] == "file")
-                except (ValueError, KeyError, TypeError, AttributeError) as error:
-                    raise ValueError(f"Unreadable checkpoint {path}; no undo snapshots were removed") from error
+                used.update(entry["hash"] for side in ("before", "after") if saved[side]
+                            for entry in saved[side]["files"].values() if entry["kind"] == "file")
         for path in expired:
             checkpoints += path.name != "current.json"  # A copy of the latest checkpoint.
             total += path.stat().st_size

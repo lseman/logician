@@ -47,6 +47,10 @@ def _decode(summary, key):
         item = json.loads(summary)
     except (ValueError, TypeError):
         return None
+    return _validated(item, key)
+
+
+def _validated(item, key):
     if not isinstance(item, dict) or item.get("id") != key:
         return None
     if not all(isinstance(item.get(field), str) for field in ("name", "activity", "updated")):
@@ -94,6 +98,8 @@ def _scan(root, workspace, trash, db):
                     items.append(item)
                     continue
             owner, item = _summary(root / name, workspace)
+            if item is not None and _validated(item, key) is None:
+                continue
             changed.append((key, stamp, owner, json.dumps(item) if item else None))
             if item:
                 items.append(item)
