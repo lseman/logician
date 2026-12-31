@@ -255,8 +255,10 @@ class HTTPTransport:
         return headers
 
     def _check_status(self, response):
-        if response.status_code == 404 and self.session_id:
-            self.session_id = self.protocol_version = None
+        if response.status_code == 404 and (session := response.request.headers.get("MCP-Session-Id")):
+            # Another request may already have established a replacement session.
+            if session == self.session_id:
+                self.session_id = self.protocol_version = None
             raise SessionExpired("MCP session expired; operation was not retried")
         response.raise_for_status()
 
@@ -396,7 +398,9 @@ class Client:
                         })
             raise
         except SessionExpired:
-            self.initialized = False
+            # A delayed 404 leaves the replacement's negotiated version intact.
+            if not isinstance(self.transport, HTTPTransport) or self.transport.protocol_version is None:
+                self.initialized = False
             raise  # Reinitialize before the next explicit request; do not replay this one.
         if "method" in response or type(response["id"]) is not int or response["id"] != request_id:
             raise ProtocolError("MCP response ID does not match the request")

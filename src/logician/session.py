@@ -17,6 +17,16 @@ from .journal import journal_rows, records
 from .session_index import catalog
 
 
+def _escaped_strings(value):
+    """Yield original text where JSON escaping obscures literal searches."""
+    if isinstance(value, str):
+        if '"' in value or '\\' in value or re.search(r"[\x00-\x1f]", value):
+            yield value
+    elif isinstance(value, (list, dict)):
+        for child in value.values() if isinstance(value, dict) else value:
+            yield from _escaped_strings(child)
+
+
 def _validate_snapshot(snapshot):
     if snapshot is None:
         return
@@ -302,7 +312,10 @@ class Session:
         try:
             saved = records(state_dir / "sessions" / f"{session_id}.jsonl", workspace=workspace)
             if saved:
-                return session_id.casefold() + " " + json.dumps(saved, ensure_ascii=False).casefold()
+                journal = json.dumps(saved, ensure_ascii=False)
+                if "\\" in journal:
+                    journal += "\n" + "\n".join(_escaped_strings(saved))
+                return session_id.casefold() + " " + journal.casefold()
         except (OSError, ValueError, TypeError, AttributeError):
             pass
         return ""
