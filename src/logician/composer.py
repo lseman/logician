@@ -2,8 +2,8 @@
 
 import asyncio
 import difflib
-import ipaddress
 import io
+import ipaddress
 import os
 import re
 import socket

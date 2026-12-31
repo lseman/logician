@@ -211,7 +211,7 @@ def test_connection_label_classifies_the_server():
     assert label(SimpleNamespace(base_url="http://127.0.0.1:8080/v1", connection="home")) == "home (local)"
     assert label(SimpleNamespace(base_url="http://100.102.123.74:8080/v1", connection="office")) == "office (remote)"
     assert label(SimpleNamespace(base_url="https://api.openai.com/v1", connection=None)) == "remote"
-    assert label(SimpleNamespace(base_url="http://%s:8080/v1" % socket.gethostname(), connection=None)) == "local"
+    assert label(SimpleNamespace(base_url=f"http://{socket.gethostname()}:8080/v1", connection=None)) == "local"
     assert label(SimpleNamespace(base_url="", connection="flat")) == "flat"
 
 

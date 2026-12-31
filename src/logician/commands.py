@@ -18,6 +18,7 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
+from .composer import connection_label
 from .config import (
     CONNECTION_FIELDS,
     CONTEXT_MODES,
@@ -29,7 +30,6 @@ from .config import (
     credential,
     settings_path,
 )
-from .composer import connection_label
 from .control import clean
 from .export import write_html
 from .session import Session
