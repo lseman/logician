@@ -24,6 +24,7 @@ from .config import (
     EFFORTS,
     Settings,
     connection_data,
+    connection_snapshot,
     context_mode,
     credential,
     settings_path,
@@ -136,6 +137,8 @@ class UserCommands:
 
     def save(self, **changes):
         config = self.agent.config
+        updated = replace(config, **changes)
+        connection_snapshot(updated)  # Refuse what the session could not store before changing anything.
         path = config.config_path or settings_path(state_dir=config.state_dir)
         if config.connection and set(changes) <= CONNECTION_FIELDS:
             def update(data):
@@ -147,7 +150,7 @@ class UserCommands:
             Settings(path).update(update)
         else:
             Settings(path).update(changes)
-        self.agent.config = replace(config, **changes)
+        self.agent.config = updated
         self.agent._bind_session_config()
 
     def set_thinking(self, value):
