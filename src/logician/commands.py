@@ -12,6 +12,7 @@ import tempfile
 from dataclasses import replace
 from pathlib import Path
 
+from markdown_it import MarkdownIt
 from prompt_toolkit.application import run_in_terminal
 from rich.syntax import Syntax
 from rich.table import Table
@@ -78,7 +79,8 @@ QUEUED = {*ACCOUNT_CLIENTS, "/settings", "/connection", "/context-mode", "/legro
 
 
 def code_blocks(text):
-    return re.findall(r"^```[^\n]*\n(.*?)^```\s*$", text, flags=re.MULTILINE | re.DOTALL)
+    """Fenced blocks as the transcript renders them, including those in lists and quotes."""
+    return [token.content for token in MarkdownIt().parse(text) if token.type == "fence"]
 
 
 async def copy_text(text, output):
@@ -348,7 +350,7 @@ class UserCommands:
                 raise ValueError("No assistant response to copy")
             if argument:
                 parts = argument.split()
-                if parts[0] != "code" or len(parts) > 2:
+                if parts[0] != "code" or len(parts) > 2 or not all(part.isdecimal() for part in parts[1:]):
                     raise ValueError("Usage: /copy [code [NUMBER]]")
                 index = int(parts[1]) if len(parts) == 2 else 1
                 blocks = code_blocks(answer)
