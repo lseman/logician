@@ -193,7 +193,10 @@ class CommandCompleter(Completer):
         if match:
             token = match[1]
             partial = token.lstrip('"')
-            path = Path(partial).expanduser()
+            try:
+                path = Path(partial).expanduser()
+            except RuntimeError:  # An unfinished or unknown ~name.
+                return
             parent = path.parent if partial and not partial.endswith("/") else path
             prefix = path.name if partial and not partial.endswith("/") else ""
             directory = parent if parent.is_absolute() else self.workspace / parent

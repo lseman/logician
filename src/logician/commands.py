@@ -8,9 +8,11 @@ import re
 import shlex
 import shutil
 import subprocess
+import tempfile
 from dataclasses import replace
 from pathlib import Path
 
+from markdown_it import MarkdownIt
 from prompt_toolkit.application import run_in_terminal
 from rich.syntax import Syntax
 from rich.table import Table
@@ -22,6 +24,7 @@ from .config import (
     EFFORTS,
     Settings,
     connection_data,
+    connection_snapshot,
     context_mode,
     credential,
     settings_path,
@@ -78,7 +81,8 @@ QUEUED = {*ACCOUNT_CLIENTS, "/settings", "/connection", "/context-mode", "/legro
 
 
 def code_blocks(text):
-    return re.findall(r"^```[^\n]*\n(.*?)^```\s*$", text, flags=re.MULTILINE | re.DOTALL)
+    """Fenced blocks as the transcript renders them, including those in lists and quotes."""
+    return [token.content for token in MarkdownIt().parse(text) if token.type == "fence"]
 
 
 async def copy_text(text, output):
@@ -93,19 +97,21 @@ async def copy_text(text, output):
     command = next((args for args in candidates
                     if shutil.which(args[0])), None)
     if command:
-        process = await asyncio.create_subprocess_exec(
-            *command, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        try:
-            _stdout, stderr = await asyncio.wait_for(process.communicate(text.encode()), 3)
-        except BaseException:
-            if process.returncode is None:
-                process.kill()
-            await process.wait()
-            raise
-        if process.returncode:
-            raise ValueError("Clipboard program failed: " + stderr.decode(errors="replace"))
+        # A file, not a pipe: wl-copy and xclip leave a child serving the clipboard that keeps stderr open.
+        with tempfile.TemporaryFile() as stderr:
+            process = await asyncio.create_subprocess_exec(
+                *command, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.DEVNULL, stderr=stderr,
+            )
+            try:
+                await asyncio.wait_for(process.communicate(text.encode()), 3)
+            except BaseException:
+                if process.returncode is None:
+                    process.kill()
+                await process.wait()
+                raise
+            if process.returncode:
+                stderr.seek(0)
+                raise ValueError("Clipboard program failed: " + stderr.read(4096).decode(errors="replace").strip())
         return "Copied to clipboard."
     encoded = base64.b64encode(text.encode()).decode()
     output.write_raw(f"\x1b]52;c;{encoded}\x07")
@@ -132,6 +138,8 @@ class UserCommands:
 
     def save(self, **changes):
         config = self.agent.config
+        updated = replace(config, **changes)
+        connection_snapshot(updated)  # Refuse what the session could not store before changing anything.
         path = config.config_path or settings_path(state_dir=config.state_dir)
         if config.connection and set(changes) <= CONNECTION_FIELDS:
             def update(data):
@@ -143,7 +151,7 @@ class UserCommands:
             Settings(path).update(update)
         else:
             Settings(path).update(changes)
-        self.agent.config = replace(config, **changes)
+        self.agent.config = updated
         self.agent._bind_session_config()
 
     def set_thinking(self, value):
@@ -347,7 +355,7 @@ class UserCommands:
                 raise ValueError("No assistant response to copy")
             if argument:
                 parts = argument.split()
-                if parts[0] != "code" or len(parts) > 2:
+                if parts[0] != "code" or len(parts) > 2 or not all(part.isdecimal() for part in parts[1:]):
                     raise ValueError("Usage: /copy [code [NUMBER]]")
                 index = int(parts[1]) if len(parts) == 2 else 1
                 blocks = code_blocks(answer)

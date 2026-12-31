@@ -99,7 +99,8 @@ class Workspace:
                 return
             if name == "list_files" or not stat.S_ISREG(os.fstat(fd).st_mode):
                 raise ValueError("Expected a directory or regular file")
-            size = min(1024 * 1024, budget)
+            # A search samples each file; reading one file may start anywhere within the whole budget.
+            size = budget if name == "read_file" else min(1024 * 1024, budget)
             raw = os.read(fd, size)
             budget -= len(raw)
             if os.fstat(fd).st_size > len(raw):
@@ -117,7 +118,12 @@ class Workspace:
                     continue
                 else:
                     prefix = ""
-                rows.append(f"{prefix}{number}: {line[:600]}")
+                if len(line) > 600:
+                    # Say so when a row is cut, and keep the text a search found in view.
+                    truncated = True
+                    cut = max(0, line.find(query) - 200) if name == "search_text" else 0
+                    line = ("…" if cut else "") + line[cut:cut + 600] + ("…" if len(line) > cut + 600 else "")
+                rows.append(f"{prefix}{number}: {line}")
                 if len(rows) >= 150:
                     truncated = True
                     break

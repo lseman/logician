@@ -50,6 +50,8 @@ class Attachments:
                 return False
             self._check_capacity(len(paths))
             self._attach([self.store.add_file(path, workspace) for path in paths])
+        except RuntimeError:
+            return False  # An unknown ~name is text, not a dropped file.
         except (ValueError, OSError) as error:
             self.display.console.print(Text(str(error), style="red"))
             return False
