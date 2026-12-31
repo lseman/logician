@@ -82,6 +82,9 @@ async def events(response):
             if size > 1024 * 1024:
                 raise RuntimeError("Model stream event exceeds 1 MiB")
             parts.append(value)
+    # An unterminated record may be cut off, so SSE discards it. The end marker cannot be mistaken for one.
+    if parts == ["[DONE]"]:
+        yield parts[0]
 
 
 class Provider:
