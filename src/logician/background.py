@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import json
 import os
+import re
 import secrets
 import signal
 import socket
@@ -232,6 +233,21 @@ def supervise(folder):
         Path(config["socket"]).unlink(missing_ok=True)
 
 
+def resolve_session(state_dir, argument):
+    """A complete session ID, a unique ID prefix, or a unique session name."""
+    # The supervisor runs this file as a script; keep package imports lazy.
+    from .session import Session
+    if re.fullmatch(r"[0-9a-f]{32}", argument):
+        return argument
+    matches = [item["id"] for item in Session.catalog(state_dir, None)
+               if item["id"].startswith(argument) or item.get("name", "").casefold() == argument.casefold()]
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) > 1:
+        raise ValueError("Session name or ID prefix is ambiguous; use the full ID")
+    raise ValueError(f"No session matches {argument!r}")
+
+
 def main(argv, default_dir):
     parser = argparse.ArgumentParser(prog="logician jobs", description="Inspect background jobs in a saved session")
     parser.add_argument("action", choices=("list", "status", "logs", "stop"), nargs="?", default="list")
@@ -239,9 +255,12 @@ def main(argv, default_dir):
     parser.add_argument("--session", required=True)
     parser.add_argument("--state-dir", type=Path, default=default_dir)
     args = parser.parse_args(argv)
-    if len(args.session) != 32 or any(c not in "0123456789abcdef" for c in args.session):
-        parser.error("Use the complete session ID")
-    jobs = BackgroundJobs(args.state_dir.expanduser() / "sessions" / args.session / "outputs" / "jobs")
+    state_dir = args.state_dir.expanduser()
+    try:
+        session_id = resolve_session(state_dir, args.session)
+    except ValueError as error:
+        parser.error(str(error))
+    jobs = BackgroundJobs(state_dir / "sessions" / session_id / "outputs" / "jobs")
     if args.action != "list" and not args.job_id:
         parser.error("This action requires a job ID")
     try:

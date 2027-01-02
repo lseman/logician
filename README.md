@@ -361,8 +361,9 @@ needed. A session allows up to sixteen active jobs. Log views return the last
 `outputs/jobs/JOB_ID/` directory. `gc` leaves job logs untouched.
 
 Outside the interactive terminal, use
-`logician jobs --session SESSION_ID list` (or `status`, `logs`, `stop` with a job ID);
-`--state-dir` selects another data directory. If the detached supervisor is
+`logician jobs --session SESSION_ID list` (or `status`, `logs`, `stop` with a job ID).
+`--session` accepts the complete ID, a unique ID prefix, or a session name, like
+`/resume`. `--state-dir` selects another data directory. If the detached supervisor is
 unreachable, status is **unknown** and stop refuses to signal an unverified PID.
 
 Type **@** to complete workspace files and directories, including quoted paths
