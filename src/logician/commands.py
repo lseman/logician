@@ -31,7 +31,7 @@ from .config import (
     settings_path,
 )
 from .control import clean
-from .export import write_html
+from .export import write
 from .session import Session
 from .themes import NAMES as THEME_NAMES
 
@@ -60,7 +60,7 @@ COMMANDS = {
     "/thinking": "Show or hide thinking throughout the transcript",
     "/search": "Find text in the transcript",
     "/copy": "Copy the last response, or /copy code [number]",
-    "/export": "Save this conversation as one HTML file: /export [PATH]",
+    "/export": "Save this conversation as one file: /export [PATH] (.md writes markdown)",
     "/open": "Open a file in EDITOR: /open PATH[:LINE]",
     "/context": "Open the editable context file in EDITOR",
     "/queue": "Queue a separate follow-up: /queue MESSAGE",
@@ -383,7 +383,7 @@ class UserCommands:
             elif not target.is_absolute():
                 target = agent.config.workspace / target
             try:
-                written = await asyncio.to_thread(write_html, agent.session, target)
+                written = await asyncio.to_thread(write, agent.session, target)
             except (OSError, ValueError) as error:
                 raise ValueError(f"Export failed: {error}") from error
             console.print(Text(f"Exported to {written}", style="dim"))

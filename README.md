@@ -712,7 +712,10 @@ and [verification results](docs/snapcompact-port-results.md).
 
 `/export` writes the whole session as one self-contained HTML file: every message
 in order, tool calls with their arguments, each tool result collapsed and bounded
-to its last 400 lines, and attached images inlined so the file travels alone. It
+to its last 400 lines, and attached images inlined so the file travels alone.
+A path ending in `.md` or `.markdown` writes the same conversation as one
+markdown document instead: headings per message, tool calls as fenced blocks,
+collapsed tool results, and attached images linked from the attachment store. It
 shows the conversation as it was lived, including what the model later cut from
 its own context, which the journal keeps and the active context does not.
 

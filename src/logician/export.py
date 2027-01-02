@@ -167,3 +167,102 @@ def write_html(session, path):
     target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     target.write_text(render(session), encoding="utf-8")
     return target
+
+
+def _fence(content):
+    """A fenced block whose fence never appears in the content."""
+    fence = "```"
+    while fence in content:
+        fence += "`"
+    return f"{fence}\n{content}\n{fence}"
+
+
+def _markdown_result(message):
+    """A tool result as a bounded, collapsed block, mirroring the HTML export."""
+    try:
+        data = json.loads(message.get("content") or "{}")
+    except ValueError:
+        data = {"output": message.get("content")}
+    if not isinstance(data, dict):
+        data = {"output": data}
+    summary = "tool result"
+    if "exit_code" in data:
+        summary += f" · exit {data['exit_code']}"
+    if data.get("error"):
+        summary += " · failed"
+    output = str(data.get("output") or data.get("error") or "")
+    if "answers" in data:
+        answers = data["answers"]
+        output = ("User dismissed the questionnaire" if answers == "__dismissed__"
+                  else json.dumps(answers, ensure_ascii=False))
+    lines = output.splitlines()
+    if len(lines) > MAX_OUTPUT_LINES:
+        omitted = len(lines) - MAX_OUTPUT_LINES
+        output = "\n".join(lines[-MAX_OUTPUT_LINES:]) + f"\n… {omitted} earlier line(s) omitted …"
+    if not output:
+        return f"<details><summary>{summary}</summary>\n\n*no output*\n\n</details>"
+    return f"<details><summary>{summary}</summary>\n\n{_fence(output)}\n\n</details>"
+
+
+def render_markdown(session, *, title=None):
+    """The complete session as one markdown document."""
+    entries = timeline(session)
+    header = next((entry for entry in entries if entry["kind"] == "header"), None)
+    # Each metadata record holds only what changed, so the latest value of each field is current.
+    metadata = {key: value for entry in entries if entry["kind"] == "metadata"
+                for key, value in entry.items() if value is not None}
+    name = metadata.get("name") or title or "Logician session"
+    connection = metadata.get("connection") or {}
+    model = (connection.get("config") or {}).get("model") or "unknown model"
+    started = (header or {}).get("at") or ""
+    parts = [f"# {name}",
+             f"Session `{session.id}` · {model} · workspace "
+             f"`{(header or {}).get('workspace') or session.workspace}`"
+             + (f" · started {started}" if started else "")]
+    for entry in entries:
+        kind = entry["kind"]
+        if kind == "note":
+            parts.append("> " + entry["text"])
+        elif kind in {"header", "metadata"}:
+            continue
+        else:
+            for message in entry["messages"]:
+                role = message.get("role")
+                body = []
+                content = str(message.get("content") or "")
+                if role == "user":
+                    content = content.removeprefix("User request:\n")
+                if role == "tool":
+                    body.append(_markdown_result(message))
+                else:
+                    if content:
+                        body.append(content)
+                    for call in message.get("tool_calls") or []:
+                        function = call.get("function", {})
+                        body.append(f"**{function.get('name')}**\n\n"
+                                    + _fence(str(function.get("arguments") or "")))
+                for reference in message.get("images") or []:
+                    identifier = reference.get("id") if isinstance(reference, dict) else None
+                    if isinstance(identifier, str):
+                        stored = Path(session.state_dir) / "attachments" / identifier
+                        if stored.is_file():
+                            body.append(f"![{reference.get('name') or 'image'}](<{stored}>)")
+                if body:
+                    parts.append(f"## {role}\n\n" + "\n\n".join(body))
+    return "\n\n".join(parts) + "\n"
+
+
+def write_markdown(session, path):
+    """Write the markdown export and return its path; the file replaces any earlier export."""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    target.write_text(render_markdown(session), encoding="utf-8")
+    return target
+
+
+def write(session, path):
+    """Write the export in the format the path's extension selects, and return the path."""
+    target = Path(path)
+    if target.suffix.lower() in {".md", ".markdown"}:
+        return write_markdown(session, target)
+    return write_html(session, target)
