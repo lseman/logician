@@ -17,14 +17,26 @@ from .journal import journal_rows, records
 from .session_index import catalog
 
 
-def _escaped_strings(value):
+def _escaped_strings(value, *, decoded=False):
     """Yield original text where JSON escaping obscures literal searches."""
     if isinstance(value, str):
-        if '"' in value or '\\' in value or re.search(r"[\x00-\x1f]", value):
+        if decoded or '"' in value or '\\' in value or re.search(r"[\x00-\x1f]", value):
             yield value
-    elif isinstance(value, (list, dict)):
-        for child in value.values() if isinstance(value, dict) else value:
-            yield from _escaped_strings(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _escaped_strings(child, decoded=decoded)
+    elif isinstance(value, dict):
+        for key, child in value.items():
+            yield from _escaped_strings(child, decoded=decoded)
+            # Tool arguments and results are JSON strings inside the journal.
+            # Decode just that layer, leaving JSON printed by commands alone.
+            if decoded or not isinstance(child, str) or "\\" not in child:
+                continue
+            if key == "arguments" or (key == "content" and value.get("role") == "tool"):
+                try:
+                    yield from _escaped_strings(json.loads(child), decoded=True)
+                except (ValueError, RecursionError):
+                    continue  # Incomplete calls remain searchable as raw text.
 
 
 def _validate_snapshot(snapshot):
