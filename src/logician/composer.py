@@ -1052,18 +1052,30 @@ class TerminalScreen:
     def _fragments(self):
         return chain(self._history_fragments, self._live_fragments)
 
+    def _highlight_search(self, characters):
+        # Match the same folded text as find(), before grouping by ANSI style.
+        # A single displayed character can span multiple folded positions (ß → ss).
+        folded = "".join(char for _, char in characters).casefold()
+        matches = re.finditer(re.escape(self.search_query.casefold()), folded)
+        match = next(matches, None)
+        offset = 0
+        for style, char in characters:
+            end = offset + len(char.casefold())
+            while match and match.end() <= offset:
+                match = next(matches, None)
+            if match and match.start() < end:
+                style += " reverse"
+            yield style, char
+            offset = end
+
     def _format_part(self, text):
         # ANSI emits one tuple per character. Keep style runs together for
-        # line indexing, mouse handling and multi-character search matches.
-        fragments = []
-        for style, run in groupby(to_formatted_text(ANSI(text)), key=lambda part: part[0]):
-            value = "".join(part[1] for part in run)
-            pieces = re.split(f"({re.escape(self.search_query)})", value,
-                              flags=re.IGNORECASE) if self.search_query else [value]
-            for index, piece in enumerate(pieces):
-                fragment = (style + (" reverse" if index % 2 else ""), piece)
-                fragments.append(fragment)
-        return fragments
+        # line indexing and mouse handling.
+        characters = to_formatted_text(ANSI(text))
+        if self.search_query:
+            characters = self._highlight_search(characters)
+        return [(style, "".join(part[1] for part in run))
+                for style, run in groupby(characters, key=lambda part: part[0])]
 
     def _index_history(self):
         cache = {}
