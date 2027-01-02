@@ -74,7 +74,7 @@ def render(text, shape, state_dir, max_frames):
 
 
 def main(argv=None, *, default_state_dir=None):
-    parser = argparse.ArgumentParser(description="Build the optional native SnapCompact renderer")
+    parser = argparse.ArgumentParser(prog="logician snapcompact", description="Build the optional native SnapCompact renderer")
     parser.add_argument("action", choices=["build", "path"])
     parser.add_argument("--state-dir", type=Path,
                         default=Path(os.getenv("LOGICIAN_STATE_DIR") or default_state_dir or

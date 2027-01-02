@@ -21,13 +21,15 @@ def add_connection_arguments(result, state_dir):
 
 
 def parser():
+    from . import brand
     from .config import CONTEXT_MODES, EFFORTS
     from .themes import NAMES as THEME_NAMES
 
-    result = argparse.ArgumentParser(description="Logician: a small Python coding agent",
+    result = argparse.ArgumentParser(prog="logician", description="Logician: a small Python coding agent",
         epilog="Agents: logician agent [spawn | list | show | wait | stop]. Connections: logician connection [list | add | default | remove]. Evaluations: logician eval [list | run | compare]. Cleanup: logician gc --dry-run. Diagnostics: logician doctor [--probe] [--json]; logician trace [inspect | replay] FILE. MCP commands: logician mcp [list | add NAME ... | remove NAME | tools SERVER [TOOL] | call SERVER TOOL JSON]"
         " Background jobs: logician jobs --session SESSION_ID [list | status | logs | stop JOB_ID]."
         " SnapCompact: logician snapcompact [build | path]")
+    result.add_argument("--version", action="version", version=f"logician {brand.version()}")
     prompts = result.add_mutually_exclusive_group()
     prompts.add_argument("prompt", nargs="?", help="Run a task and exit; omit for interactive mode")
     prompts.add_argument("-p", "--prompt", dest="task", help="Run a task, or use - to read stdin")
