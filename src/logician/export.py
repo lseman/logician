@@ -99,6 +99,10 @@ def _result(message):
     if data.get("error"):
         summary += " · failed"
     output = str(data.get("output") or data.get("error") or "")
+    if "answers" in data:
+        answers = data["answers"]
+        output = ("User dismissed the questionnaire" if answers == "__dismissed__"
+                  else json.dumps(answers, ensure_ascii=False))
     lines = output.splitlines()
     if len(lines) > MAX_OUTPUT_LINES:
         omitted = len(lines) - MAX_OUTPUT_LINES
