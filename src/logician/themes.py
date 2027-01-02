@@ -128,6 +128,7 @@ def style(name):
         "status-ready": success, "status-busy": colors["busy"],
         "status-model": foreground, "status-value": colors["value"],
         "status-muted": muted, "status-hint": muted, "prompt": f"bold {accent}",
+        "status-added": success, "status-removed": "#cf222e" if colors["light"] else "#f47067",
         "completion-menu.completion": f"bg:{bar} {foreground}",
         "completion-menu.completion.current": f"bg:{accent} {background}",
         "completion-menu.meta.completion": f"bg:{bar} {muted}",

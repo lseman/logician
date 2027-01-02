@@ -122,12 +122,20 @@ def status_bar(state, model, context, input_tokens, output_tokens, elapsed, widt
             return [(left[0][0], left[0][1][:width])]
         return [left[0], ("class:status-model", fit_label(state.capitalize(), width - 3))]
 
-    def add_detail(group, text):
+    def add_detail(group, detail):
         nonlocal available
-        detail = [separator, ("class:status-muted", text)]
-        if text and cells(detail) <= available:
-            group.extend(detail)
-            available -= cells(detail)
+        if isinstance(detail, str):
+            if not detail:
+                return
+            fragments = [("class:status-muted", detail)]
+        else:
+            fragments = list(detail)
+            if not fragments:
+                return
+        entry = [separator, *fragments]
+        if cells(entry) <= available:
+            group.extend(entry)
+            available -= cells(entry)
 
     add_detail(left, fit_label(activity, min(36, max(0, available - 5))) if activity else "")
     add_detail(left, name)

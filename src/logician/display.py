@@ -317,11 +317,19 @@ class Display:
                 self.screen.invalidate()
 
     @property
-    def git_label(self):
+    def git_fragments(self):
+        """The branch and the +/- line counts as styled fragments, or None outside a repository."""
         if not self.git:
             return None
-        branch, changed = self.git
-        return f"{branch} · {changed} changed" if changed else branch
+        branch, added, removed, untracked = self.git
+        fragments = [("class:status-muted", branch)]
+        if added:
+            fragments.append(("class:status-added", f" +{added}"))
+        if removed:
+            fragments.append(("class:status-removed", f" -{removed}"))
+        if untracked:
+            fragments.append(("class:status-muted", f" · {untracked} untracked"))
+        return fragments
 
     def footer(self):
         return status_bar(
@@ -334,7 +342,7 @@ class Display:
             cached_tokens=self.cached_tokens, tokens_per_second=self.tokens_per_second,
             activity=self.activity if self.state != "ready" else None,
             connection=self.connection_tag,
-            git=self.git_label,
+            git=self.git_fragments,
         )
 
     def connection(self, agent, room):

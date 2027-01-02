@@ -374,7 +374,8 @@ Editor failures preserve the original draft. These are also the terminal librari
 [FreeHand](https://github.com/microsoft/FreeHand/blob/main/pyproject.toml).
 
 The status bar keeps activity and model on the left and context usage on the right.
-Inside a git repository it also shows the branch and the number of changed files,
+Inside a git repository it also shows the branch and the diff against HEAD as
+green `+added` and red `-removed` line counts, plus an untracked-file count,
 refreshed after each task and tool result and after undo or a session switch.
 When the context window and token count are known, it also shows the percentage
 used as space allows, highlighted from 80% onward.
