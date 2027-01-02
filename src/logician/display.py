@@ -1,5 +1,6 @@
 """Rich terminal presentation; runtime events also support plain text and JSONL."""
 
+import asyncio
 import json
 import os
 import time
@@ -22,6 +23,7 @@ from .composer import compact_count, connection_label, fit_label, status_bar
 from .config import context_mode, default_config_path
 from .control import StreamCleaner, clean
 from .events import JsonlDisplay
+from .git_status import summary as git_summary
 from .images import ImageStore
 from .imageview import KittyImage, block_text
 from .markdown import Markdown
@@ -183,6 +185,11 @@ class Display:
         self._streams = {name: StreamCleaner() for name in ("reasoning", "text", "shell_output")}
         self._output = ""
         self._last_refresh = 0
+        self.git = None
+        self.git_workspace = None
+        self._git_busy = False
+        self._git_at = 0.0
+        self._git_task = None
 
     @property
     def code_theme(self):
@@ -287,6 +294,35 @@ class Display:
                                    ("class:status-muted", suffix)])
         return status
 
+    def refresh_git(self, *, force=False):
+        """Poll the workspace's git state in the background; the footer shows it once it arrives."""
+        if not self.interactive or self.git_workspace is None or self._git_busy:
+            return
+        now = time.monotonic()
+        if not force and now - self._git_at < 1.0:
+            return
+        self._git_at = now
+        self._git_busy = True
+        self._git_task = asyncio.get_running_loop().create_task(self._poll_git())
+
+    async def _poll_git(self):
+        workspace = self.git_workspace
+        try:
+            info = await asyncio.to_thread(git_summary, workspace)
+        finally:
+            self._git_busy = False
+        if self.git_workspace == workspace:
+            self.git = info
+            if self.screen:
+                self.screen.invalidate()
+
+    @property
+    def git_label(self):
+        if not self.git:
+            return None
+        branch, changed = self.git
+        return f"{branch} · {changed} changed" if changed else branch
+
     def footer(self):
         return status_bar(
             self.state + (f" · {self.pending} pending" if self.pending else "")
@@ -298,6 +334,7 @@ class Display:
             cached_tokens=self.cached_tokens, tokens_per_second=self.tokens_per_second,
             activity=self.activity if self.state != "ready" else None,
             connection=self.connection_tag,
+            git=self.git_label,
         )
 
     def connection(self, agent, room):
@@ -761,6 +798,7 @@ class Display:
                 self.tool_count += 1
                 self._tool_started = None
             self._tool_result(data["result"])
+            self.refresh_git()
         elif event in {"usage", "agent_usage"}:
             for key, field in (("prompt_tokens", "input_tokens"), ("completion_tokens", "output_tokens")):
                 value = data.get(key)
@@ -784,6 +822,7 @@ class Display:
             self._stop()
             self.state = "ready"
             self.activity = None
+            self.refresh_git(force=True)
             if not self.screen:
                 incoming, outgoing = self.token_counts()
                 self.console.print(Text(

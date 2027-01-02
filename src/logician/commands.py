@@ -128,6 +128,7 @@ class UserCommands:
         await self.agent.switch_session(session)
         self.shared_shell.clear()
         self.display.close()
+        self.display.refresh_git(force=True)
         self.screen.clear()
         self.display.context_tokens = self.display.cached_tokens = self.display.tokens_per_second = None
         self.display.reset_stats()
@@ -348,6 +349,7 @@ class UserCommands:
             else:
                 changed = agent.review.undo(argument or None)
                 console.print(Text(f"Undid {len(changed)} files. Conversation preserved."))
+                self.display.refresh_git(force=True)
         elif command == "/copy":
             answer = next((m.get("content", "") for m in reversed(agent.session.messages)
                            if m["role"] == "assistant" and m.get("content")), "")

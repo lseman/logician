@@ -89,7 +89,7 @@ def connection_label(config):
 
 def status_bar(state, model, context, input_tokens, output_tokens, elapsed, width=None, *,
                context_tokens=None, context_limit=None, cached_tokens=None, tokens_per_second=None, activity=None,
-               connection=None):
+               connection=None, git=None):
     """Measured request context when available; secondary details yield on narrow terminals."""
     width = max(0, (width if width is not None else get_app().output.get_size().columns) - 1)
     base, separator, suffix = state.partition(" · ")
@@ -133,6 +133,8 @@ def status_bar(state, model, context, input_tokens, output_tokens, elapsed, widt
     add_detail(left, name)
     if connection:
         add_detail(left, connection)
+    if git:
+        add_detail(left, git)
     if context_limit and context_tokens is not None:
         percent = max(0, round(100 * context_tokens / context_limit))
         meter = f" {percent}%"

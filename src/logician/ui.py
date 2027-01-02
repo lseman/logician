@@ -411,6 +411,8 @@ async def interactive(agent, display):
     original_console = display.console
     display.screen = screen
     display.console = screen.console
+    display.git_workspace = agent.config.workspace
+    display.refresh_git(force=True)
     screen.set_hidden("thinking", not display.show_thinking)
     display.welcome(agent)
     commands = UserCommands(agent, display, screen)
