@@ -40,7 +40,7 @@ def _validate_snapshot(snapshot):
 class Session:
     def __init__(self, state_dir: Path, workspace: Path, session_id: str | None = None, *, trash=False):
         self.state_dir, self.workspace = state_dir, workspace
-        self.id = session_id or uuid4().hex
+        self.id = uuid4().hex if session_id is None else session_id
         if not re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", self.id):
             raise ValueError("Invalid session ID")
         directory = state_dir / "sessions"
@@ -52,7 +52,7 @@ class Session:
         self.pending_origin = None
         self.connection = self.context_mode = None
         self.retry_available = False
-        if session_id and not self.path.exists():
+        if session_id is not None and not self.path.exists():
             raise ValueError(f"Session not found: {session_id}")
         self._file = self.path.open("a+b")
         try:
